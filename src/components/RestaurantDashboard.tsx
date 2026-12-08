@@ -347,6 +347,9 @@ export function RestaurantDashboard({
 
   const handleSaveGateways = (e: React.FormEvent) => {
     e.preventDefault();
+    const hasSecret = Boolean(
+      rzpKeySecret.trim() || restaurant.paymentConfig.hasRazorpaySecret
+    );
     onUpdatePaymentConfig(restaurant.id, {
       upiEnabled,
       upiId: upiId.trim(),
@@ -355,6 +358,7 @@ export function RestaurantDashboard({
       razorpayEnabled: rzpEnabled,
       razorpayKeyId: rzpKeyId.trim(),
       razorpayKeySecret: rzpKeySecret.trim(),
+      hasRazorpaySecret: hasSecret,
       cashEnabled,
     });
     setGatewaySavedMsg('Payment gateway settings saved! Diners will immediately see your updated options at checkout.');
@@ -1326,7 +1330,11 @@ export function RestaurantDashboard({
                   type="password"
                   value={rzpKeySecret}
                   onChange={(e) => setRzpKeySecret(e.target.value)}
-                  placeholder="Used on /api/payments/razorpay-verify to verify HMAC signature"
+                  placeholder={
+                    restaurant.paymentConfig.hasRazorpaySecret
+                      ? 'Saved securely on server — enter new secret to replace'
+                      : 'Used on /api/payments/razorpay-verify to verify HMAC signature'
+                  }
                   className="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#F3D8D8] text-sm font-mono"
                 />
               </div>

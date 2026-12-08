@@ -390,7 +390,8 @@ export function DinerTableView({
       if (
         !restaurant.paymentConfig.razorpayEnabled ||
         !restaurant.paymentConfig.razorpayKeyId ||
-        !restaurant.paymentConfig.razorpayKeySecret
+        (!restaurant.paymentConfig.razorpayKeySecret &&
+          !restaurant.paymentConfig.hasRazorpaySecret)
       ) {
         setPaymentError('Razorpay keys are not configured for this restaurant yet.');
         return;

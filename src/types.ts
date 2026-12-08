@@ -20,6 +20,7 @@ export interface PaymentGatewayConfig {
   razorpayEnabled: boolean;
   razorpayKeyId: string;
   razorpayKeySecret: string;
+  hasRazorpaySecret?: boolean;
   cashEnabled: boolean;
 }
 

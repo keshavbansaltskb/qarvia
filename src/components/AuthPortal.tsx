@@ -38,7 +38,7 @@ interface AuthPortalProps {
   onLogin: (
     email: string,
     password: string
-  ) => { ok: true; restaurant: Restaurant } | { ok: false; error: string };
+  ) => Promise<{ ok: true; restaurant: Restaurant } | { ok: false; error: string }>;
   onQuickDemoLogin: (restaurant: Restaurant) => void;
   onSuccessNavigate: (restaurant: Restaurant) => void;
 }
@@ -193,15 +193,20 @@ export function AuthPortal({
     }
   };
 
-  const handleLoginSubmit = (e: React.FormEvent) => {
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    const res = onLogin(loginEmail, loginPassword);
-    if (!res.ok) {
-      setError(res.error);
-      return;
+    setBusy(true);
+    try {
+      const res = await onLogin(loginEmail, loginPassword);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      onSuccessNavigate(res.restaurant);
+    } finally {
+      setBusy(false);
     }
-    onSuccessNavigate(res.restaurant);
   };
 
   return (

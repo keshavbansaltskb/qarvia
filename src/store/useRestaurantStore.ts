@@ -146,12 +146,16 @@ export function useRestaurantStore() {
     [persistAndBroadcast]
   );
 
-  // Hydrate from Supabase Postgres API if configured on Vercel
+  // Hydrate & live-poll from Supabase Postgres API when configured on Vercel
   useEffect(() => {
     let active = true;
-    fetch('/api/state')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
+    let pollTimer: number | null = null;
+
+    const fetchCloudState = async () => {
+      try {
+        const res = await fetch('/api/state');
+        if (!res.ok || !active) return;
+        const data = await res.json();
         if (!active || !data?.configured) return;
         setCloudDatabaseConnected(true);
         if (Array.isArray(data.restaurants) && data.restaurants.length > 0) {
@@ -164,10 +168,29 @@ export function useRestaurantStore() {
           setState(hydrated);
           persistAndBroadcast(hydrated);
         }
-      })
-      .catch(() => {});
+      } catch {
+        // Ignore transient network errors
+      }
+    };
+
+    void fetchCloudState();
+    pollTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void fetchCloudState();
+      }
+    }, 5000);
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchCloudState();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
     return () => {
       active = false;
+      if (pollTimer) window.clearInterval(pollTimer);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [persistAndBroadcast]);
 
@@ -298,8 +321,40 @@ export function useRestaurantStore() {
   );
 
   const loginOwner = useCallback(
-    (email: string, password: string): { ok: true; restaurant: Restaurant } | { ok: false; error: string } => {
+    async (
+      email: string,
+      password: string
+    ): Promise<{ ok: true; restaurant: Restaurant } | { ok: false; error: string }> => {
       const emailLower = email.trim().toLowerCase();
+      try {
+        const resp = await fetch('/api/auth/owner-login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: emailLower, password }),
+        });
+        const data = (await resp.json()) as {
+          ok?: boolean;
+          mode?: 'cloud' | 'local';
+          restaurantId?: string;
+          error?: string;
+        };
+
+        if (resp.status === 401 || (!resp.ok && data.mode === 'cloud')) {
+          return { ok: false, error: data.error || 'Invalid email or password.' };
+        }
+
+        if (data.ok && data.mode === 'cloud' && data.restaurantId) {
+          const match = state.restaurants.find((r) => r.id === data.restaurantId);
+          if (!match) {
+            return { ok: false, error: 'Restaurant record not synced yet. Refresh and retry.' };
+          }
+          updateSession((prev) => ({ ...prev, ownerRestaurantId: match.id }));
+          return { ok: true, restaurant: match };
+        }
+      } catch {
+        // Fall back to local verification if API unreachable
+      }
+
       const match = state.restaurants.find(
         (r) => r.ownerEmail.toLowerCase() === emailLower && r.ownerPassword === password
       );
@@ -730,6 +785,7 @@ export function useRestaurantStore() {
     };
     setState(fresh);
     persistAndBroadcast(fresh);
+    void syncCloudAction('seed_demo', fresh);
   }, [persistAndBroadcast]);
 
   return {

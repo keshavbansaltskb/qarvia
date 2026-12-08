@@ -1,0 +1,145 @@
+export type DietaryTag = 'veg' | 'vegan' | 'gf' | 'spicy' | 'chef-special';
+
+export type PlanTier = 'starter' | 'pro' | 'enterprise';
+export type RestaurantStatus = 'active' | 'suspended';
+export type DomainStatus = 'none' | 'pending_dns' | 'verified' | 'rejected';
+
+export interface CustomDomainConfig {
+  domain: string;
+  status: DomainStatus;
+  verificationToken: string;
+  sslActive: boolean;
+  updatedAt: string;
+}
+
+export interface PaymentGatewayConfig {
+  upiEnabled: boolean;
+  upiId: string;
+  merchantName: string;
+  paytmMid?: string;
+  razorpayEnabled: boolean;
+  razorpayKeyId: string;
+  razorpayKeySecret: string;
+  cashEnabled: boolean;
+}
+
+export interface MenuItem {
+  id: string;
+  name: string;
+  description: string;
+  price: number;
+  category: string;
+  dietary: DietaryTag[];
+  prepMinutes: number;
+  available: boolean;
+  calories?: number;
+}
+
+export interface TableConfig {
+  id: string;
+  label: string;
+  seats: number;
+  zone: string;
+}
+
+export interface Restaurant {
+  id: string;
+  slug: string;
+  ownerName: string;
+  ownerEmail: string;
+  ownerPassword: string;
+  emailVerified: boolean;
+  plan: PlanTier;
+  status: RestaurantStatus;
+  createdAt: string;
+  customDomain: CustomDomainConfig;
+  paymentConfig: PaymentGatewayConfig;
+  name: string;
+  cuisineType: string;
+  tagline: string;
+  description: string;
+  accentColor: string;
+  currency: string;
+  taxRate: number;
+  tables: TableConfig[];
+  menu: MenuItem[];
+}
+
+export interface OrderLineItem {
+  menuItemId: string;
+  name: string;
+  price: number;
+  quantity: number;
+  notes?: string;
+}
+
+export type OrderStatus = 'pending' | 'preparing' | 'ready' | 'served';
+
+export interface TableOrder {
+  id: string;
+  restaurantId: string;
+  tableId: string;
+  tableLabel: string;
+  items: OrderLineItem[];
+  subtotal: number;
+  tax: number;
+  status: OrderStatus;
+  paid: boolean;
+  paymentId?: string;
+  createdAt: string;
+  kitchenNotes?: string;
+}
+
+export type WaiterCallReason =
+  | 'Need Assistance'
+  | 'Refill Water'
+  | 'Extra Cutlery / Napkins'
+  | 'Allergen Question'
+  | 'Request Paper Bill';
+
+export type WaiterCallStatus = 'open' | 'acknowledged' | 'resolved';
+
+export interface WaiterCall {
+  id: string;
+  restaurantId: string;
+  tableId: string;
+  tableLabel: string;
+  reason: WaiterCallReason | string;
+  note?: string;
+  status: WaiterCallStatus;
+  createdAt: string;
+}
+
+export type PaymentMethod = 'upi' | 'razorpay' | 'cash';
+export type PaymentVerificationStatus = 'verified' | 'pending_verification' | 'rejected';
+
+export interface PaymentRecord {
+  id: string;
+  restaurantId: string;
+  tableId: string;
+  tableLabel: string;
+  orderIds: string[];
+  subtotal: number;
+  tax: number;
+  tip: number;
+  total: number;
+  method: PaymentMethod;
+  utr?: string;
+  razorpayPaymentId?: string;
+  razorpayOrderId?: string;
+  verificationStatus: PaymentVerificationStatus;
+  last4?: string;
+  paidAt: string;
+}
+
+export interface SessionState {
+  ownerRestaurantId: string | null;
+  superAdminToken: string | null;
+}
+
+export type AppRoute =
+  | { view: 'home' }
+  | { view: 'auth'; mode: 'signup' | 'login' }
+  | { view: 'dashboard'; slug?: string }
+  | { view: 'storefront'; slug?: string; customDomain?: string; tableId?: string }
+  | { view: 'super-admin' };

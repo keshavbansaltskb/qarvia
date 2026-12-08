@@ -1,0 +1,433 @@
+import { useEffect, useState } from 'react';
+import { QrCode, Store, UserPlus } from 'lucide-react';
+import type { AppRoute, PlanTier } from './types';
+import { useRestaurantStore } from './store/useRestaurantStore';
+import { MainWebsite } from './components/MainWebsite';
+import { AuthPortal } from './components/AuthPortal';
+import { RestaurantDashboard } from './components/RestaurantDashboard';
+import { DinerTableView } from './components/DinerTableView';
+import { SuperAdminConsole } from './components/SuperAdminConsole';
+
+function parseLocationRoute(): AppRoute {
+  if (typeof window === 'undefined') return { view: 'home' };
+
+  // Support clean pathname routing (for Vercel / resturant.keshavbansal.in)
+  const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
+  const hash = window.location.hash.replace(/^#/, '');
+
+  const raw = pathname !== '/' ? pathname : hash;
+  const parts = raw.split('/').filter(Boolean);
+
+  if (parts[0] === 'signup') return { view: 'auth', mode: 'signup' };
+  if (parts[0] === 'login') return { view: 'auth', mode: 'login' };
+  if (parts[0] === 'super-admin') return { view: 'super-admin' };
+  if (parts[0] === 'dashboard') {
+    return {
+      view: 'dashboard',
+      slug: parts[1] ? decodeURIComponent(parts[1]) : undefined,
+    };
+  }
+  if ((parts[0] === 'r' || parts[0] === 'menu') && parts[1]) {
+    return {
+      view: 'storefront',
+      slug: decodeURIComponent(parts[1]),
+      tableId: parts[2] ? decodeURIComponent(parts[2]) : undefined,
+    };
+  }
+  if (parts[0] === 'domain' && parts[1]) {
+    return {
+      view: 'storefront',
+      customDomain: decodeURIComponent(parts[1]),
+      tableId: parts[2] ? decodeURIComponent(parts[2]) : undefined,
+    };
+  }
+
+  return { view: 'home' };
+}
+
+function routeToPath(next: AppRoute): string {
+  if (next.view === 'home') return '/';
+  if (next.view === 'auth') return next.mode === 'signup' ? '/signup' : '/login';
+  if (next.view === 'super-admin') return '/super-admin';
+  if (next.view === 'dashboard') {
+    return next.slug ? `/dashboard/${encodeURIComponent(next.slug)}` : '/dashboard';
+  }
+  if (next.view === 'storefront') {
+    if (next.customDomain) {
+      const d = encodeURIComponent(next.customDomain);
+      return next.tableId ? `/domain/${d}/${encodeURIComponent(next.tableId)}` : `/domain/${d}`;
+    }
+    if (next.slug) {
+      const s = encodeURIComponent(next.slug);
+      return next.tableId ? `/r/${s}/${encodeURIComponent(next.tableId)}` : `/r/${s}`;
+    }
+  }
+  return '/';
+}
+
+export function App() {
+  const store = useRestaurantStore();
+  const [route, setRoute] = useState<AppRoute>(() => parseLocationRoute());
+  const [signupPlan, setSignupPlan] = useState<PlanTier>('pro');
+
+  // Auto-detect if deployed/visited directly on a restaurant's verified custom domain hostname
+  const hostnameCustomRestaurant =
+    typeof window !== 'undefined'
+      ? store.restaurants.find(
+          (r) =>
+            r.customDomain.status === 'verified' &&
+            r.customDomain.domain.toLowerCase() === window.location.hostname.toLowerCase()
+        )
+      : undefined;
+
+  useEffect(() => {
+    const onPopState = () => {
+      setRoute(parseLocationRoute());
+    };
+    window.addEventListener('popstate', onPopState);
+    window.addEventListener('hashchange', onPopState);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('hashchange', onPopState);
+    };
+  }, []);
+
+  const navigate = (next: AppRoute) => {
+    const targetPath = routeToPath(next);
+    if (window.location.pathname + window.location.hash !== targetPath) {
+      window.history.pushState({}, '', targetPath);
+    }
+    setRoute(next);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const scrollToLandingSection = (sectionId: string) => {
+    if (route.view !== 'home') {
+      navigate({ view: 'home' });
+      window.setTimeout(() => {
+        document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth' });
+      }, 60);
+    } else {
+      document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth' });
+    }
+  };
+
+  const loggedInRestaurant = store.restaurants.find(
+    (r) => r.id === store.session.ownerRestaurantId
+  );
+
+  const dashboardRestaurant =
+    (route.view === 'dashboard' && route.slug
+      ? store.restaurants.find((r) => r.slug === route.slug || r.id === route.slug)
+      : undefined) ?? loggedInRestaurant;
+
+  const storefrontRestaurant = (() => {
+    if (hostnameCustomRestaurant && route.view === 'home') {
+      return hostnameCustomRestaurant;
+    }
+    if (route.view !== 'storefront') return undefined;
+    if (route.customDomain) {
+      return store.restaurants.find(
+        (r) =>
+          r.customDomain.domain.toLowerCase() === route.customDomain!.toLowerCase() &&
+          r.customDomain.status === 'verified'
+      );
+    }
+    if (route.slug) {
+      return store.restaurants.find(
+        (r) => r.slug === route.slug || r.id === route.slug
+      );
+    }
+    return undefined;
+  })();
+
+  const isPublicStorefront = Boolean(
+    storefrontRestaurant || route.view === 'storefront' || hostnameCustomRestaurant
+  );
+
+  const openWaiterCallsCount = loggedInRestaurant
+    ? store.waiterCalls.filter(
+        (c) => c.restaurantId === loggedInRestaurant.id && c.status !== 'resolved'
+      ).length
+    : 0;
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#FFFDFB] text-[#18181B]">
+      {/* Show SaaS Platform Navbar ONLY on platform pages, NOT on customer QR storefronts */}
+      {!isPublicStorefront && (
+        <nav
+          aria-label="Primary navigation"
+          className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-[#F3D8D8] no-print"
+        >
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+            <button
+              type="button"
+              onClick={() => navigate({ view: 'home' })}
+              className="inline-flex items-center gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626] rounded-xl px-1"
+            >
+              <span className="w-9 h-9 rounded-xl bg-[#DC2626] text-white flex items-center justify-center shadow-sm shrink-0">
+                <QrCode className="w-5 h-5" aria-hidden="true" />
+              </span>
+              <div className="whitespace-nowrap">
+                <span className="font-bold text-lg text-[#18181B] block leading-none tracking-tight">
+                  Qarvia
+                </span>
+                <span className="text-[11px] text-[#52525B] font-medium">
+                  Smart Dining Platform
+                </span>
+              </div>
+            </button>
+
+            {/* Clean SaaS Landing Links */}
+            <div className="hidden md:flex items-center gap-6 text-sm font-semibold text-[#52525B]">
+              <button
+                type="button"
+                onClick={() => scrollToLandingSection('features')}
+                className="hover:text-[#18181B] transition-colors"
+              >
+                Features
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollToLandingSection('pricing')}
+                className="hover:text-[#18181B] transition-colors"
+              >
+                Pricing
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollToLandingSection('showcase')}
+                className="hover:text-[#18181B] transition-colors"
+              >
+                Live Demo
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {loggedInRestaurant ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigate({ view: 'dashboard', slug: loggedInRestaurant.slug })
+                  }
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+                    route.view === 'dashboard'
+                      ? 'bg-[#18181B] text-white'
+                      : 'text-[#18181B] hover:bg-[#FEF2F2] border border-[#F3D8D8]'
+                  }`}
+                >
+                  <Store className="w-4 h-4" aria-hidden="true" />
+                  <span className="hidden sm:inline">{loggedInRestaurant.name}</span>
+                  <span className="sm:hidden">Dashboard</span>
+                  {openWaiterCallsCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-[#DC2626] text-white">
+                      {openWaiterCallsCount}
+                    </span>
+                  )}
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => navigate({ view: 'auth', mode: 'login' })}
+                    className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+                      route.view === 'auth' && route.mode === 'login'
+                        ? 'bg-[#18181B] text-white'
+                        : 'text-[#18181B] hover:bg-[#FEF2F2] border border-[#F3D8D8]'
+                    }`}
+                  >
+                    Owner Login
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSignupPlan('pro');
+                      navigate({ view: 'auth', mode: 'signup' });
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shadow-sm"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                    Start Free
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </nav>
+      )}
+
+      {/* Main Content */}
+      <main className="flex-1">
+        {route.view === 'home' && !hostnameCustomRestaurant && (
+          <MainWebsite
+            restaurants={store.restaurants}
+            loggedInRestaurant={loggedInRestaurant}
+            onGoSignup={(plan) => {
+              if (plan) setSignupPlan(plan);
+              navigate({ view: 'auth', mode: 'signup' });
+            }}
+            onGoLogin={() => navigate({ view: 'auth', mode: 'login' })}
+            onGoDashboard={(slug) => navigate({ view: 'dashboard', slug })}
+            onGoSuperAdmin={() => navigate({ view: 'super-admin' })}
+            onOpenStorefront={(slug, tableId) =>
+              navigate({ view: 'storefront', slug, tableId })
+            }
+          />
+        )}
+
+        {route.view === 'auth' && (
+          <AuthPortal
+            key={route.mode}
+            initialMode={route.mode}
+            initialPlan={signupPlan}
+            restaurants={store.restaurants}
+            onRegister={store.registerRestaurant}
+            onLogin={store.loginOwner}
+            onQuickDemoLogin={(r) => store.loginOwnerQuick(r.id)}
+            onSuccessNavigate={(r) =>
+              navigate({ view: 'dashboard', slug: r.slug })
+            }
+          />
+        )}
+
+        {route.view === 'dashboard' &&
+          (dashboardRestaurant ? (
+            <RestaurantDashboard
+              key={dashboardRestaurant.id}
+              restaurant={dashboardRestaurant}
+              orders={store.orders}
+              waiterCalls={store.waiterCalls}
+              payments={store.payments}
+              onLogout={() => {
+                store.logoutOwner();
+                navigate({ view: 'auth', mode: 'login' });
+              }}
+              onUpdateSettings={store.updateRestaurantSettings}
+              onUpdatePaymentConfig={store.updatePaymentConfig}
+              onVerifyPaymentRecord={store.verifyPaymentRecord}
+              onSetCustomDomain={store.setCustomDomain}
+              onAddMenuItem={store.addMenuItem}
+              onUpdateMenuItem={store.updateMenuItem}
+              onDeleteMenuItem={store.deleteMenuItem}
+              onAddTable={store.addTable}
+              onDeleteTable={store.deleteTable}
+              onAdvanceOrderStatus={store.advanceOrderStatus}
+              onUpdateWaiterCallStatus={store.updateWaiterCallStatus}
+              onOpenStorefront={(slug, tableId) =>
+                navigate({ view: 'storefront', slug, tableId })
+              }
+              onPreviewCustomDomain={(domain, tableId) =>
+                navigate({ view: 'storefront', customDomain: domain, tableId })
+              }
+            />
+          ) : (
+            <AuthPortal
+              initialMode="login"
+              initialPlan={signupPlan}
+              restaurants={store.restaurants}
+              onRegister={store.registerRestaurant}
+              onLogin={store.loginOwner}
+              onQuickDemoLogin={(r) => store.loginOwnerQuick(r.id)}
+              onSuccessNavigate={(r) =>
+                navigate({ view: 'dashboard', slug: r.slug })
+              }
+            />
+          ))}
+
+        {(route.view === 'storefront' || hostnameCustomRestaurant) &&
+          (storefrontRestaurant ? (
+            <div className="min-h-screen flex flex-col">
+              <div className="flex-1">
+                <DinerTableView
+                  restaurant={storefrontRestaurant}
+                  tableId={
+                    (route.view === 'storefront' ? route.tableId : undefined) ??
+                    storefrontRestaurant.tables[0]?.id ??
+                    't1'
+                  }
+                  servedViaCustomDomain={
+                    hostnameCustomRestaurant
+                      ? hostnameCustomRestaurant.customDomain.domain
+                      : route.view === 'storefront' && route.customDomain
+                      ? storefrontRestaurant.customDomain.domain
+                      : undefined
+                  }
+                  orders={store.orders}
+                  waiterCalls={store.waiterCalls}
+                  payments={store.payments}
+                  onSwitchTable={(tid) =>
+                    navigate({
+                      view: 'storefront',
+                      slug:
+                        route.view === 'storefront' && route.customDomain
+                          ? undefined
+                          : storefrontRestaurant.slug,
+                      customDomain:
+                        route.view === 'storefront' ? route.customDomain : undefined,
+                      tableId: tid,
+                    })
+                  }
+                  onPlaceOrder={store.placeOrder}
+                  onCallWaiter={store.callWaiter}
+                  onCompletePayment={store.completeTablePayment}
+                />
+              </div>
+              <footer className="py-4 text-center text-xs text-[#52525B] border-t border-[#F3D8D8]/60 bg-white/70">
+                Powered by{' '}
+                <button
+                  type="button"
+                  onClick={() => navigate({ view: 'home' })}
+                  className="font-semibold text-[#18181B] hover:text-[#DC2626]"
+                >
+                  Qarvia
+                </button>
+              </footer>
+            </div>
+          ) : (
+            <div className="max-w-lg mx-auto px-4 py-16 text-center space-y-4">
+              <div className="bg-white border border-[#F3D8D8] rounded-3xl p-8 shadow-sm space-y-3">
+                <h1 className="text-xl font-bold text-[#18181B]">
+                  Restaurant Link or Custom Domain Not Found
+                </h1>
+                <p className="text-sm text-[#52525B]">
+                  This restaurant link doesn’t exist yet, or its custom domain is still pending DNS verification.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => navigate({ view: 'home' })}
+                  className="px-5 py-2.5 rounded-xl bg-[#DC2626] text-white text-sm font-semibold"
+                >
+                  Back to Home
+                </button>
+              </div>
+            </div>
+          ))}
+
+        {route.view === 'super-admin' && (
+          <SuperAdminConsole
+            adminToken={store.session.superAdminToken}
+            cloudDatabaseConnected={store.cloudDatabaseConnected}
+            restaurants={store.restaurants}
+            orders={store.orders}
+            waiterCalls={store.waiterCalls}
+            payments={store.payments}
+            onSetAdminToken={store.setSuperAdminToken}
+            onUpdateDomainStatus={store.updateDomainStatus}
+            onSetRestaurantStatus={store.setRestaurantStatus}
+            onInspectRestaurant={(r) => {
+              store.loginOwnerQuick(r.id);
+              navigate({ view: 'dashboard', slug: r.slug });
+            }}
+            onOpenStorefront={(slug) => navigate({ view: 'storefront', slug })}
+            onPreviewCustomDomain={(domain) =>
+              navigate({ view: 'storefront', customDomain: domain })
+            }
+            onResetDemo={store.resetDemoData}
+          />
+        )}
+      </main>
+    </div>
+  );
+}
+
+export default App;

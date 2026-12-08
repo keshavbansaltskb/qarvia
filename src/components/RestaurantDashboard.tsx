@@ -1,0 +1,1693 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  BellRing,
+  Check,
+  CheckCircle2,
+  ChefHat,
+  Clock,
+  Copy,
+  CreditCard,
+  Edit3,
+  ExternalLink,
+  Globe,
+  Link2,
+  LogOut,
+  Plus,
+  Printer,
+  QrCode,
+  Receipt,
+  ShieldCheck,
+  Smartphone,
+  Store,
+  Trash2,
+  UtensilsCrossed,
+  XCircle,
+} from 'lucide-react';
+import type {
+  DietaryTag,
+  MenuItem,
+  OrderStatus,
+  PaymentGatewayConfig,
+  PaymentRecord,
+  PlanTier,
+  Restaurant,
+  TableConfig,
+  TableOrder,
+  WaiterCall,
+  WaiterCallStatus,
+} from '../types';
+import { PLAN_PRICING } from '../data/seed';
+import { Modal } from './Modal';
+import { QrCodeCard } from './QrCodeCard';
+import { CategoryIcon, DietaryBadges } from './DishArtwork';
+import {
+  buildPublicStorefrontUrl,
+  formatMoney,
+  formatRelativeTime,
+  generateQrDataUrl,
+} from '../utils/qr';
+
+interface RestaurantDashboardProps {
+  restaurant: Restaurant;
+  orders: TableOrder[];
+  waiterCalls: WaiterCall[];
+  payments: PaymentRecord[];
+  onLogout: () => void;
+  onUpdateSettings: (
+    restaurantId: string,
+    patch: Partial<
+      Pick<
+        Restaurant,
+        'name' | 'cuisineType' | 'tagline' | 'description' | 'slug' | 'currency' | 'taxRate' | 'accentColor' | 'plan'
+      >
+    >
+  ) => void;
+  onUpdatePaymentConfig: (restaurantId: string, config: PaymentGatewayConfig) => void;
+  onVerifyPaymentRecord: (paymentId: string, status: 'verified' | 'rejected') => void;
+  onSetCustomDomain: (restaurantId: string, domain: string) => void;
+  onAddMenuItem: (restaurantId: string, item: Omit<MenuItem, 'id'>) => void;
+  onUpdateMenuItem: (restaurantId: string, itemId: string, patch: Partial<MenuItem>) => void;
+  onDeleteMenuItem: (restaurantId: string, itemId: string) => void;
+  onAddTable: (restaurantId: string, table: Omit<TableConfig, 'id'>) => void;
+  onDeleteTable: (restaurantId: string, tableId: string) => void;
+  onAdvanceOrderStatus: (orderId: string, status: OrderStatus) => void;
+  onUpdateWaiterCallStatus: (callId: string, status: WaiterCallStatus) => void;
+  onOpenStorefront: (slug: string, tableId?: string) => void;
+  onPreviewCustomDomain: (domain: string, tableId?: string) => void;
+}
+
+type DashboardTab = 'qr' | 'menu' | 'live' | 'payments' | 'gateways' | 'domain';
+
+const DIETARY_OPTIONS: { id: DietaryTag; label: string }[] = [
+  { id: 'veg', label: 'Vegetarian' },
+  { id: 'vegan', label: 'Vegan' },
+  { id: 'gf', label: 'Gluten-Free' },
+  { id: 'spicy', label: 'Spicy' },
+  { id: 'chef-special', label: 'Chef Pick' },
+];
+
+const NEXT_ORDER_STATUS: Record<OrderStatus, { next?: OrderStatus; label: string; badge: string }> = {
+  pending: {
+    next: 'preparing',
+    label: 'Start Preparing',
+    badge: 'bg-red-100 text-red-800 border-red-200',
+  },
+  preparing: {
+    next: 'ready',
+    label: 'Mark Ready',
+    badge: 'bg-amber-100 text-amber-900 border-amber-200',
+  },
+  ready: {
+    next: 'served',
+    label: 'Mark Served',
+    badge: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+  },
+  served: {
+    label: 'Served',
+    badge: 'bg-slate-100 text-slate-700 border-slate-200',
+  },
+};
+
+export function RestaurantDashboard({
+  restaurant,
+  orders,
+  waiterCalls,
+  payments,
+  onLogout,
+  onUpdateSettings,
+  onUpdatePaymentConfig,
+  onVerifyPaymentRecord,
+  onSetCustomDomain,
+  onAddMenuItem,
+  onUpdateMenuItem,
+  onDeleteMenuItem,
+  onAddTable,
+  onDeleteTable,
+  onAdvanceOrderStatus,
+  onUpdateWaiterCallStatus,
+  onOpenStorefront,
+  onPreviewCustomDomain,
+}: RestaurantDashboardProps) {
+  const [activeTab, setActiveTab] = useState<DashboardTab>('qr');
+  const [baseUrl, setBaseUrl] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      return window.location.origin;
+    }
+    return 'https://resturant.keshavbansal.in';
+  });
+  const [useCustomDomainForQr, setUseCustomDomainForQr] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  // Dish modal
+  const [showDishModal, setShowDishModal] = useState(false);
+  const [editingDish, setEditingDish] = useState<MenuItem | null>(null);
+  const [dName, setDName] = useState('');
+  const [dCategory, setDCategory] = useState('Mains');
+  const [dPrice, setDPrice] = useState('250');
+  const [dPrep, setDPrep] = useState('12');
+  const [dCalories, setDCalories] = useState('');
+  const [dDesc, setDDesc] = useState('');
+  const [dDietary, setDDietary] = useState<DietaryTag[]>([]);
+  const [dAvailable, setDAvailable] = useState(true);
+
+  // Add Table
+  const [newTableLabel, setNewTableLabel] = useState('');
+  const [newTableZone, setNewTableZone] = useState('Main Hall');
+  const [newTableSeats, setNewTableSeats] = useState('4');
+
+  // Domain & settings
+  const [slugInput, setSlugInput] = useState(restaurant.slug);
+  const [domainInput, setDomainInput] = useState(restaurant.customDomain.domain);
+  const [taglineInput, setTaglineInput] = useState(restaurant.tagline);
+  const [settingsSavedMsg, setSettingsSavedMsg] = useState('');
+
+  // Payment Gateways form (self-serve UPI + Razorpay)
+  const [upiEnabled, setUpiEnabled] = useState(restaurant.paymentConfig.upiEnabled);
+  const [upiId, setUpiId] = useState(restaurant.paymentConfig.upiId);
+  const [merchantName, setMerchantName] = useState(
+    restaurant.paymentConfig.merchantName || restaurant.name
+  );
+  const [paytmMid, setPaytmMid] = useState(restaurant.paymentConfig.paytmMid ?? '');
+  const [rzpEnabled, setRzpEnabled] = useState(restaurant.paymentConfig.razorpayEnabled);
+  const [rzpKeyId, setRzpKeyId] = useState(restaurant.paymentConfig.razorpayKeyId);
+  const [rzpKeySecret, setRzpKeySecret] = useState(restaurant.paymentConfig.razorpayKeySecret);
+  const [cashEnabled, setCashEnabled] = useState(restaurant.paymentConfig.cashEnabled);
+  const [gatewaySavedMsg, setGatewaySavedMsg] = useState('');
+
+  const restOrders = useMemo(
+    () => orders.filter((o) => o.restaurantId === restaurant.id),
+    [orders, restaurant.id]
+  );
+
+  const restCalls = useMemo(
+    () => waiterCalls.filter((c) => c.restaurantId === restaurant.id),
+    [waiterCalls, restaurant.id]
+  );
+
+  const restPayments = useMemo(
+    () => payments.filter((p) => p.restaurantId === restaurant.id),
+    [payments, restaurant.id]
+  );
+
+  const pendingUpiVerifications = restPayments.filter(
+    (p) => p.verificationStatus === 'pending_verification'
+  );
+
+  const openCallsCount = restCalls.filter((c) => c.status !== 'resolved').length;
+  const activeOrdersCount = restOrders.filter((o) => o.status !== 'served').length;
+
+  const groupedMenu = useMemo(() => {
+    const map = new Map<string, MenuItem[]>();
+    for (const item of restaurant.menu) {
+      const list = map.get(item.category) ?? [];
+      list.push(item);
+      map.set(item.category, list);
+    }
+    return Array.from(map.entries());
+  }, [restaurant.menu]);
+
+  const hostedPublicUrl = buildPublicStorefrontUrl(baseUrl, restaurant, undefined, false);
+
+  const handleCopyLink = () => {
+    navigator.clipboard?.writeText(hostedPublicUrl).catch(() => {});
+    setCopiedLink(true);
+    window.setTimeout(() => setCopiedLink(false), 2500);
+  };
+
+  const openCreateDish = () => {
+    setEditingDish(null);
+    setDName('');
+    setDCategory(groupedMenu[0]?.[0] ?? 'Mains');
+    setDPrice('250');
+    setDPrep('12');
+    setDCalories('');
+    setDDesc('');
+    setDDietary([]);
+    setDAvailable(true);
+    setShowDishModal(true);
+  };
+
+  const openEditDish = (item: MenuItem) => {
+    setEditingDish(item);
+    setDName(item.name);
+    setDCategory(item.category);
+    setDPrice(item.price.toFixed(2));
+    setDPrep(String(item.prepMinutes));
+    setDCalories(item.calories ? String(item.calories) : '');
+    setDDesc(item.description);
+    setDDietary(item.dietary);
+    setDAvailable(item.available);
+    setShowDishModal(true);
+  };
+
+  const handleSaveDish = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dName.trim()) return;
+    const payload: Omit<MenuItem, 'id'> = {
+      name: dName.trim(),
+      category: dCategory.trim() || 'Mains',
+      price: Math.max(1, Number(dPrice) || 100),
+      prepMinutes: Math.max(1, Number(dPrep) || 10),
+      calories: dCalories ? Number(dCalories) : undefined,
+      description: dDesc.trim() || 'Prepared fresh to order.',
+      dietary: dDietary,
+      available: dAvailable,
+    };
+    if (editingDish) {
+      onUpdateMenuItem(restaurant.id, editingDish.id, payload);
+    } else {
+      onAddMenuItem(restaurant.id, payload);
+    }
+    setShowDishModal(false);
+  };
+
+  const handleAddTableSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const nextNum = restaurant.tables.length + 1;
+    onAddTable(restaurant.id, {
+      label: newTableLabel.trim() || `Table ${nextNum}`,
+      zone: newTableZone.trim() || 'Main Hall',
+      seats: Math.max(1, Number(newTableSeats) || 4),
+    });
+    setNewTableLabel('');
+  };
+
+  const handlePrintAllTableQrs = async () => {
+    const cards = await Promise.all(
+      restaurant.tables.map(async (t) => {
+        const url = buildPublicStorefrontUrl(baseUrl, restaurant, t.id, useCustomDomainForQr);
+        const dataUrl = await generateQrDataUrl(url, '#18181B');
+        return { table: t, url, dataUrl };
+      })
+    );
+    const win = window.open('', '_blank', 'width=960,height=800');
+    if (!win) return;
+    win.document.write(`
+      <!doctype html>
+      <html>
+        <head>
+          <title>${restaurant.name} — All Table QR Codes</title>
+          <style>
+            body { font-family: system-ui, -apple-system, sans-serif; padding: 24px; color: #18181B; }
+            h1 { margin: 0 0 4px; }
+            .sub { color: #52525B; margin-bottom: 24px; }
+            .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+            .card { border: 1.5px solid #18181B; border-radius: 14px; padding: 16px; text-align: center; page-break-inside: avoid; }
+            .badge { display: inline-block; padding: 3px 12px; border-radius: 999px; background: #FEF2F2; color: #991B1B; font-weight: 700; font-size: 13px; margin: 6px 0; }
+            img { width: 165px; height: 165px; margin: 8px auto; display: block; }
+            .hint { font-size: 11px; color: #52525B; }
+            @media print { .grid { grid-template-columns: repeat(2, 1fr); } }
+          </style>
+        </head>
+        <body>
+          <h1>${restaurant.name}</h1>
+          <div class="sub">${restaurant.cuisineType} • Scan any table QR to view menu, call waiter &amp; pay</div>
+          <div class="grid">
+            ${cards
+              .map(
+                (c) => `
+              <div class="card">
+                <div style="font-size:11px;text-transform:uppercase;letter-spacing:1.5px;color:${restaurant.accentColor};font-weight:700;">${restaurant.name}</div>
+                <div class="badge">${c.table.label} • ${c.table.zone}</div>
+                <img src="${c.dataUrl}" alt="${c.table.label} QR" />
+                <div class="hint"><strong>Scan to Order &amp; Pay</strong></div>
+              </div>
+            `
+              )
+              .join('')}
+          </div>
+          <script>window.onload = () => { window.print(); };</script>
+        </body>
+      </html>
+    `);
+    win.document.close();
+  };
+
+  const handleSaveSlugAndProfile = (e: React.FormEvent) => {
+    e.preventDefault();
+    onUpdateSettings(restaurant.id, {
+      slug: slugInput,
+      tagline: taglineInput,
+    });
+    setSettingsSavedMsg('Restaurant link & profile updated.');
+    window.setTimeout(() => setSettingsSavedMsg(''), 3000);
+  };
+
+  const handleSaveDomain = (e: React.FormEvent) => {
+    e.preventDefault();
+    onSetCustomDomain(restaurant.id, domainInput);
+    setSettingsSavedMsg(
+      domainInput.trim()
+        ? 'Custom domain submitted! Follow the DNS records below or verify it in Platform Admin.'
+        : 'Custom domain removed.'
+    );
+    window.setTimeout(() => setSettingsSavedMsg(''), 4000);
+  };
+
+  const handleSaveGateways = (e: React.FormEvent) => {
+    e.preventDefault();
+    onUpdatePaymentConfig(restaurant.id, {
+      upiEnabled,
+      upiId: upiId.trim(),
+      merchantName: merchantName.trim() || restaurant.name,
+      paytmMid: paytmMid.trim(),
+      razorpayEnabled: rzpEnabled,
+      razorpayKeyId: rzpKeyId.trim(),
+      razorpayKeySecret: rzpKeySecret.trim(),
+      cashEnabled,
+    });
+    setGatewaySavedMsg('Payment gateway settings saved! Diners will immediately see your updated options at checkout.');
+    window.setTimeout(() => setGatewaySavedMsg(''), 4000);
+  };
+
+  const totalCollected = restPayments
+    .filter((p) => p.verificationStatus === 'verified')
+    .reduce((s, p) => s + p.total, 0);
+  const unpaidTotalAllTables = restOrders
+    .filter((o) => !o.paid)
+    .reduce((s, o) => s + o.subtotal + o.tax, 0);
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+      {restaurant.status === 'suspended' && (
+        <div
+          role="alert"
+          className="p-4 rounded-2xl bg-red-50 border border-red-200 flex items-center gap-3 text-sm text-red-900"
+        >
+          <AlertTriangle className="w-5 h-5 text-red-700 shrink-0" aria-hidden="true" />
+          <span>
+            This restaurant is currently marked <strong>Suspended</strong> by the Platform Admin.
+          </span>
+        </div>
+      )}
+
+      {/* Owner Header */}
+      <section className="bg-white border border-[#F3D8D8] rounded-2xl p-5 shadow-sm space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold text-white"
+                style={{ backgroundColor: restaurant.accentColor }}
+              >
+                <Store className="w-3.5 h-3.5" aria-hidden="true" />
+                {restaurant.cuisineType}
+              </span>
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#FEF2F2] text-[#991B1B] border border-[#FECACA]">
+                {PLAN_PRICING[restaurant.plan].name}
+              </span>
+              <span className="text-xs text-[#52525B]">
+                Owner: <strong>{restaurant.ownerName}</strong> ({restaurant.ownerEmail})
+              </span>
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-[#18181B]">
+              {restaurant.name}
+            </h1>
+            <p className="text-sm text-[#52525B]">{restaurant.tagline}</p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onOpenStorefront(restaurant.slug)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs sm:text-sm font-semibold transition-colors"
+            >
+              <ExternalLink className="w-4 h-4" aria-hidden="true" />
+              View Live Storefront
+            </button>
+            <button
+              type="button"
+              onClick={onLogout}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[#F3D8D8] bg-white hover:bg-[#FEF2F2] text-xs sm:text-sm font-semibold text-[#52525B] hover:text-[#18181B] transition-colors"
+            >
+              <LogOut className="w-4 h-4" aria-hidden="true" />
+              Log Out
+            </button>
+          </div>
+        </div>
+
+        {/* Shareable Link & Domain Bar */}
+        <div className="p-3.5 rounded-xl bg-[#FFFDFB] border border-[#F3D8D8] flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <div className="inline-flex items-center gap-1.5 font-semibold text-[#18181B]">
+              <Link2 className="w-4 h-4 text-[#DC2626]" aria-hidden="true" />
+              <span>Storefront Link:</span>
+              <code className="px-2 py-0.5 rounded bg-white border border-[#F3D8D8] font-mono text-[#991B1B]">
+                /r/{restaurant.slug}
+              </code>
+            </div>
+
+            {restaurant.customDomain.domain && (
+              <div className="inline-flex items-center gap-1.5 font-semibold text-[#18181B]">
+                <Globe className="w-4 h-4 text-emerald-700" aria-hidden="true" />
+                <code className="px-2 py-0.5 rounded bg-white border border-[#F3D8D8] font-mono">
+                  {restaurant.customDomain.domain}
+                </code>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                    restaurant.customDomain.status === 'verified'
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-amber-100 text-amber-900'
+                  }`}
+                >
+                  {restaurant.customDomain.status === 'verified' ? 'SSL Active' : 'Pending DNS'}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleCopyLink}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#F3D8D8] bg-white hover:bg-[#FEF2F2] text-xs font-semibold text-[#18181B]"
+            >
+              {copiedLink ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+                  Copied Link
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                  Copy Link
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Navigation Tabs */}
+        <div
+          role="tablist"
+          aria-label="Restaurant dashboard sections"
+          className="pt-2 border-t border-[#F3D8D8] flex flex-wrap gap-2"
+        >
+          <button
+            role="tab"
+            type="button"
+            aria-selected={activeTab === 'qr'}
+            onClick={() => setActiveTab('qr')}
+            className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-colors ${
+              activeTab === 'qr'
+                ? 'bg-[#DC2626] text-white shadow-sm'
+                : 'bg-[#FEF2F2] text-[#18181B] hover:bg-[#FECACA]/60'
+            }`}
+          >
+            <QrCode className="w-4 h-4" aria-hidden="true" />
+            Tables &amp; QRs ({restaurant.tables.length})
+          </button>
+
+          <button
+            role="tab"
+            type="button"
+            aria-selected={activeTab === 'menu'}
+            onClick={() => setActiveTab('menu')}
+            className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-colors ${
+              activeTab === 'menu'
+                ? 'bg-[#DC2626] text-white shadow-sm'
+                : 'bg-[#FEF2F2] text-[#18181B] hover:bg-[#FECACA]/60'
+            }`}
+          >
+            <UtensilsCrossed className="w-4 h-4" aria-hidden="true" />
+            Menu ({restaurant.menu.length})
+          </button>
+
+          <button
+            role="tab"
+            type="button"
+            aria-selected={activeTab === 'live'}
+            onClick={() => setActiveTab('live')}
+            className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-colors ${
+              activeTab === 'live'
+                ? 'bg-[#DC2626] text-white shadow-sm'
+                : 'bg-[#FEF2F2] text-[#18181B] hover:bg-[#FECACA]/60'
+            }`}
+          >
+            <BellRing className="w-4 h-4" aria-hidden="true" />
+            Orders &amp; Waiter Calls
+            {(activeOrdersCount > 0 || openCallsCount > 0) && (
+              <span className="px-1.5 py-0.5 text-[11px] font-bold rounded-full bg-[#DC2626] text-white">
+                {activeOrdersCount + openCallsCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            role="tab"
+            type="button"
+            aria-selected={activeTab === 'payments'}
+            onClick={() => setActiveTab('payments')}
+            className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-colors ${
+              activeTab === 'payments'
+                ? 'bg-[#DC2626] text-white shadow-sm'
+                : 'bg-[#FEF2F2] text-[#18181B] hover:bg-[#FECACA]/60'
+            }`}
+          >
+            <Receipt className="w-4 h-4" aria-hidden="true" />
+            Sales &amp; UTR Verify
+            {pendingUpiVerifications.length > 0 && (
+              <span className="px-1.5 py-0.5 text-[11px] font-bold rounded-full bg-amber-500 text-white">
+                {pendingUpiVerifications.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            role="tab"
+            type="button"
+            aria-selected={activeTab === 'gateways'}
+            onClick={() => setActiveTab('gateways')}
+            className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-colors ${
+              activeTab === 'gateways'
+                ? 'bg-[#DC2626] text-white shadow-sm'
+                : 'bg-[#FEF2F2] text-[#18181B] hover:bg-[#FECACA]/60'
+            }`}
+          >
+            <CreditCard className="w-4 h-4" aria-hidden="true" />
+            Payment Gateways
+          </button>
+
+          <button
+            role="tab"
+            type="button"
+            aria-selected={activeTab === 'domain'}
+            onClick={() => setActiveTab('domain')}
+            className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-colors ${
+              activeTab === 'domain'
+                ? 'bg-[#DC2626] text-white shadow-sm'
+                : 'bg-[#FEF2F2] text-[#18181B] hover:bg-[#FECACA]/60'
+            }`}
+          >
+            <Globe className="w-4 h-4" aria-hidden="true" />
+            Links &amp; Custom Domain
+          </button>
+        </div>
+      </section>
+
+      {/* TAB 1: TABLES & QR CODES */}
+      {activeTab === 'qr' && (
+        <section className="space-y-5">
+          <div className="bg-white border border-[#F3D8D8] rounded-2xl p-5 shadow-sm grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
+            <div className="lg:col-span-5 space-y-2">
+              <label htmlFor="qr-base-url" className="block text-xs font-bold uppercase tracking-wider text-[#52525B]">
+                QR Destination Base URL
+              </label>
+              <input
+                id="qr-base-url"
+                type="url"
+                value={baseUrl}
+                onChange={(e) => setBaseUrl(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#F3D8D8] bg-[#FFFDFB] text-sm font-mono text-[#18181B]"
+              />
+              {restaurant.customDomain.status === 'verified' && restaurant.customDomain.domain && (
+                <label className="flex items-center gap-2 text-xs font-semibold text-emerald-800">
+                  <input
+                    type="checkbox"
+                    checked={useCustomDomainForQr}
+                    onChange={(e) => setUseCustomDomainForQr(e.target.checked)}
+                    className="accent-emerald-700"
+                  />
+                  Encode verified custom domain ({restaurant.customDomain.domain}) in QR codes
+                </label>
+              )}
+            </div>
+
+            <form
+              onSubmit={handleAddTableSubmit}
+              className="lg:col-span-5 grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end"
+            >
+              <div>
+                <label htmlFor="new-table-label" className="block text-xs font-bold text-[#52525B]">
+                  Table Name
+                </label>
+                <input
+                  id="new-table-label"
+                  type="text"
+                  value={newTableLabel}
+                  onChange={(e) => setNewTableLabel(e.target.value)}
+                  placeholder={`Table ${restaurant.tables.length + 1}`}
+                  className="mt-1 w-full px-3 py-2.5 rounded-xl border border-[#F3D8D8] bg-[#FFFDFB] text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="new-table-zone" className="block text-xs font-bold text-[#52525B]">
+                  Zone
+                </label>
+                <input
+                  id="new-table-zone"
+                  type="text"
+                  value={newTableZone}
+                  onChange={(e) => setNewTableZone(e.target.value)}
+                  placeholder="Patio / Indoor"
+                  className="mt-1 w-full px-3 py-2.5 rounded-xl border border-[#F3D8D8] bg-[#FFFDFB] text-sm"
+                />
+              </div>
+              <div className="flex gap-2">
+                <div className="w-20">
+                  <label htmlFor="new-table-seats" className="block text-xs font-bold text-[#52525B]">
+                    Seats
+                  </label>
+                  <input
+                    id="new-table-seats"
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={24}
+                    value={newTableSeats}
+                    onChange={(e) => setNewTableSeats(e.target.value)}
+                    className="mt-1 w-full px-3 py-2.5 rounded-xl border border-[#F3D8D8] bg-[#FFFDFB] text-sm"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="self-end flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#18181B] hover:bg-zinc-800 text-white text-sm font-semibold"
+                >
+                  <Plus className="w-4 h-4" aria-hidden="true" />
+                  Add
+                </button>
+              </div>
+            </form>
+
+            <div className="lg:col-span-2 flex justify-end">
+              <button
+                type="button"
+                onClick={handlePrintAllTableQrs}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-[#18181B] bg-white hover:bg-[#FEF2F2] text-sm font-semibold text-[#18181B]"
+              >
+                <Printer className="w-4 h-4" aria-hidden="true" />
+                Print All QRs
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            {restaurant.tables.map((table) => {
+              const unpaidTotal = restOrders
+                .filter((o) => o.tableId === table.id && !o.paid)
+                .reduce((s, o) => s + o.subtotal + o.tax, 0);
+              const hasOpenCall = restCalls.some(
+                (c) => c.tableId === table.id && c.status !== 'resolved'
+              );
+              return (
+                <QrCodeCard
+                  key={table.id}
+                  restaurant={restaurant}
+                  table={table}
+                  baseUrl={baseUrl}
+                  useCustomDomainForQr={useCustomDomainForQr}
+                  unpaidTotal={unpaidTotal}
+                  hasOpenCall={hasOpenCall}
+                  onSimulateScan={(slug, tid) => onOpenStorefront(slug, tid)}
+                  onDeleteTable={
+                    restaurant.tables.length > 1
+                      ? (tid) => onDeleteTable(restaurant.id, tid)
+                      : undefined
+                  }
+                />
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* TAB 2: MENU BUILDER */}
+      {activeTab === 'menu' && (
+        <section className="space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-[#F3D8D8] rounded-2xl p-5 shadow-sm">
+            <div>
+              <h2 className="text-xl font-bold text-[#18181B]">
+                Menu Catalog — {restaurant.name}
+              </h2>
+              <p className="text-sm text-[#52525B]">
+                Add dishes, adjust pricing, or toggle availability. Changes sync immediately to every table QR menu.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={openCreateDish}
+              className="shrink-0 whitespace-nowrap inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-sm font-semibold transition-colors shadow-sm"
+            >
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              Add Menu Item
+            </button>
+          </div>
+
+          {groupedMenu.length === 0 ? (
+            <div className="bg-white border border-dashed border-[#FECACA] rounded-2xl p-10 text-center space-y-3">
+              <UtensilsCrossed className="w-10 h-10 mx-auto text-[#DC2626]" aria-hidden="true" />
+              <h3 className="text-lg font-bold text-[#18181B]">No menu items yet</h3>
+              <p className="text-sm text-[#52525B] max-w-md mx-auto">
+                Start adding starters, mains, drinks, and desserts for {restaurant.name}.
+              </p>
+              <button
+                type="button"
+                onClick={openCreateDish}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-sm font-semibold"
+              >
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                Add First Dish
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {groupedMenu.map(([category, items]) => (
+                <div key={category} className="space-y-3">
+                  <div className="flex items-center gap-2">
+                    <span className="p-1.5 rounded-lg bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA]">
+                      <CategoryIcon category={category} className="w-4 h-4" />
+                    </span>
+                    <h3 className="text-lg font-bold text-[#18181B]">{category}</h3>
+                    <span className="text-xs text-[#52525B]">({items.length})</span>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {items.map((item) => (
+                      <div
+                        key={item.id}
+                        className={`bg-white border rounded-2xl p-4 shadow-sm transition-all flex flex-col justify-between gap-3 ${
+                          item.available
+                            ? 'border-[#F3D8D8]'
+                            : 'border-slate-200 bg-slate-50/70 opacity-75'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h4 className="font-bold text-base text-[#18181B]">{item.name}</h4>
+                              {!item.available && (
+                                <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-200 text-slate-700">
+                                  Sold Out
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-sm text-[#52525B] leading-relaxed">
+                              {item.description}
+                            </p>
+                            <DietaryBadges tags={item.dietary} />
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div className="text-base font-bold text-[#18181B]">
+                              {formatMoney(item.price, restaurant.currency)}
+                            </div>
+                            <div className="text-xs text-[#52525B] inline-flex items-center gap-1 mt-0.5">
+                              <Clock className="w-3 h-3" aria-hidden="true" />
+                              {item.prepMinutes}m
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="pt-3 border-t border-[#F3D8D8]/70 flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateMenuItem(restaurant.id, item.id, {
+                                available: !item.available,
+                              })
+                            }
+                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                              item.available
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            {item.available ? 'In Stock' : 'Mark Available'}
+                          </button>
+
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openEditDish(item)}
+                              aria-label={`Edit ${item.name}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#F3D8D8] text-xs font-semibold text-[#18181B] hover:bg-[#FEF2F2]"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteMenuItem(restaurant.id, item.id)}
+                              aria-label={`Delete ${item.name}`}
+                              className="p-1.5 rounded-lg border border-[#F3D8D8] text-[#52525B] hover:text-[#DC2626] hover:bg-[#FEF2F2]"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* TAB 3: LIVE ORDERS & WAITER CALLS */}
+      {activeTab === 'live' && (
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xl font-bold text-[#18181B] flex items-center gap-2">
+                <BellRing className="w-5 h-5 text-[#DC2626]" aria-hidden="true" />
+                Waiter Call Queue
+              </h2>
+              <span className="text-xs font-semibold text-[#52525B]">{openCallsCount} active</span>
+            </div>
+
+            {restCalls.length === 0 ? (
+              <div className="bg-white border border-[#F3D8D8] rounded-2xl p-6 text-center text-sm text-[#52525B]">
+                No waiter calls right now.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {restCalls.map((call) => (
+                  <div
+                    key={call.id}
+                    className={`bg-white border rounded-2xl p-4 shadow-sm space-y-3 ${
+                      call.status === 'open'
+                        ? 'border-red-300 ring-2 ring-red-100'
+                        : call.status === 'acknowledged'
+                        ? 'border-amber-200'
+                        : 'border-slate-200 opacity-70'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#18181B] text-white">
+                            {call.tableLabel}
+                          </span>
+                          <span className="text-xs text-[#52525B]">
+                            {formatRelativeTime(call.createdAt)}
+                          </span>
+                        </div>
+                        <h3 className="mt-1.5 font-bold text-base text-[#18181B]">
+                          {call.reason}
+                        </h3>
+                        {call.note && (
+                          <p className="text-sm text-[#52525B] mt-0.5">“{call.note}”</p>
+                        )}
+                      </div>
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-xs font-semibold capitalize ${
+                          call.status === 'open'
+                            ? 'bg-red-100 text-red-800'
+                            : call.status === 'acknowledged'
+                            ? 'bg-amber-100 text-amber-900'
+                            : 'bg-emerald-100 text-emerald-800'
+                        }`}
+                      >
+                        {call.status}
+                      </span>
+                    </div>
+
+                    {call.status !== 'resolved' && (
+                      <div className="flex gap-2 pt-2 border-t border-[#F3D8D8]/70">
+                        {call.status === 'open' && (
+                          <button
+                            type="button"
+                            onClick={() => onUpdateWaiterCallStatus(call.id, 'acknowledged')}
+                            className="flex-1 px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold"
+                          >
+                            Acknowledge (On My Way)
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onUpdateWaiterCallStatus(call.id, 'resolved')}
+                          className="flex-1 px-3 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold"
+                        >
+                          Mark Resolved
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="lg:col-span-7 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xl font-bold text-[#18181B] flex items-center gap-2">
+                <ChefHat className="w-5 h-5 text-[#DC2626]" aria-hidden="true" />
+                Live Kitchen Tickets
+              </h2>
+              <span className="text-xs font-semibold text-[#52525B]">
+                {restOrders.length} total orders
+              </span>
+            </div>
+
+            {restOrders.length === 0 ? (
+              <div className="bg-white border border-[#F3D8D8] rounded-2xl p-6 text-center text-sm text-[#52525B]">
+                No orders yet. Open any table QR menu and place an order to see it appear here live.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {restOrders.map((order) => {
+                  const statusMeta = NEXT_ORDER_STATUS[order.status];
+                  return (
+                    <div
+                      key={order.id}
+                      className="bg-white border border-[#F3D8D8] rounded-2xl p-4 shadow-sm flex flex-col justify-between gap-3"
+                    >
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#18181B] text-white">
+                              {order.tableLabel}
+                            </span>
+                            <span className="text-xs text-[#52525B]">
+                              {formatRelativeTime(order.createdAt)}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border capitalize ${statusMeta.badge}`}
+                            >
+                              {order.status}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                                order.paid
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  : 'bg-amber-50 text-amber-900 border-amber-200'
+                              }`}
+                            >
+                              {order.paid ? 'Paid' : 'Unpaid'}
+                            </span>
+                          </div>
+                        </div>
+
+                        <ul className="divide-y divide-[#F3D8D8]/60 text-sm">
+                          {order.items.map((line, idx) => (
+                            <li key={`${order.id}-${line.menuItemId}-${idx}`} className="py-1.5">
+                              <div className="flex justify-between font-medium text-[#18181B]">
+                                <span>
+                                  {line.quantity}× {line.name}
+                                </span>
+                                <span>
+                                  {formatMoney(line.price * line.quantity, restaurant.currency)}
+                                </span>
+                              </div>
+                              {line.notes && (
+                                <p className="text-xs text-[#B45309] mt-0.5">Note: {line.notes}</p>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+
+                        {order.kitchenNotes && (
+                          <div className="p-2 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#991B1B]">
+                            Kitchen note: {order.kitchenNotes}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="pt-3 border-t border-[#F3D8D8]/70 flex items-center justify-between gap-2">
+                        <span className="text-sm font-bold text-[#18181B]">
+                          Total: {formatMoney(order.subtotal + order.tax, restaurant.currency)}
+                        </span>
+                        {statusMeta.next ? (
+                          <button
+                            type="button"
+                            onClick={() => onAdvanceOrderStatus(order.id, statusMeta.next!)}
+                            className="px-3.5 py-2 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold"
+                          >
+                            {statusMeta.label}
+                          </button>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                            <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                            Completed
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* TAB 4: SALES & PENDING UPI UTR VERIFICATIONS */}
+      {activeTab === 'payments' && (
+        <section className="space-y-5">
+          {pendingUpiVerifications.length > 0 && (
+            <div className="bg-amber-50 border border-amber-300 rounded-2xl p-5 space-y-3">
+              <div className="flex items-center gap-2 text-amber-950 font-bold">
+                <Smartphone className="w-5 h-5 text-amber-700" aria-hidden="true" />
+                <span>
+                  Pending UPI UTR Confirmations ({pendingUpiVerifications.length})
+                </span>
+              </div>
+              <p className="text-xs text-amber-900">
+                Match the 12-digit UTR in your UPI/bank app, then click Confirm Paid to finalize the customer’s receipt.
+              </p>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {pendingUpiVerifications.map((p) => (
+                  <div
+                    key={p.id}
+                    className="bg-white border border-amber-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div>
+                      <div className="font-bold text-sm text-[#18181B]">
+                        {p.tableLabel} • {formatMoney(p.total, restaurant.currency)}
+                      </div>
+                      <div className="text-xs font-mono text-[#52525B]">
+                        UTR: <strong className="text-[#18181B]">{p.utr}</strong>
+                      </div>
+                      <div className="text-[11px] text-[#52525B]">
+                        {formatRelativeTime(p.paidAt)}
+                      </div>
+                    </div>
+                    <div className="flex gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onVerifyPaymentRecord(p.id, 'verified')}
+                        className="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        Confirm Paid
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onVerifyPaymentRecord(p.id, 'rejected')}
+                        className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 text-xs font-semibold"
+                      >
+                        <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                        Reject
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="bg-white border border-[#F3D8D8] rounded-2xl p-5 shadow-sm">
+              <div className="text-xs font-bold uppercase tracking-wider text-[#52525B]">
+                Verified Sales
+              </div>
+              <div className="mt-2 text-2xl font-extrabold text-[#18181B]">
+                {formatMoney(totalCollected, restaurant.currency)}
+              </div>
+              <div className="text-xs text-[#52525B] mt-1">
+                Confirmed checkouts
+              </div>
+            </div>
+
+            <div className="bg-white border border-[#F3D8D8] rounded-2xl p-5 shadow-sm">
+              <div className="text-xs font-bold uppercase tracking-wider text-[#52525B]">
+                Open Unpaid Tabs
+              </div>
+              <div className="mt-2 text-2xl font-extrabold text-[#B45309]">
+                {formatMoney(unpaidTotalAllTables, restaurant.currency)}
+              </div>
+              <div className="text-xs text-[#52525B] mt-1">Pending guest payment</div>
+            </div>
+
+            <div className="bg-white border border-[#F3D8D8] rounded-2xl p-5 shadow-sm">
+              <div className="text-xs font-bold uppercase tracking-wider text-[#52525B]">
+                Tips Received
+              </div>
+              <div className="mt-2 text-2xl font-extrabold text-emerald-700">
+                {formatMoney(
+                  restPayments
+                    .filter((p) => p.verificationStatus === 'verified')
+                    .reduce((s, p) => s + p.tip, 0),
+                  restaurant.currency
+                )}
+              </div>
+              <div className="text-xs text-[#52525B] mt-1">Staff gratuities</div>
+            </div>
+          </div>
+
+          <div className="bg-white border border-[#F3D8D8] rounded-2xl overflow-hidden shadow-sm">
+            <div className="px-5 py-4 border-b border-[#F3D8D8] flex items-center gap-2">
+              <Receipt className="w-5 h-5 text-[#DC2626]" aria-hidden="true" />
+              <h2 className="text-lg font-bold text-[#18181B]">Table Payments Ledger</h2>
+            </div>
+
+            {restPayments.length === 0 ? (
+              <div className="p-8 text-center text-sm text-[#52525B]">
+                No payments recorded yet.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-[#FFFDFB] text-xs uppercase tracking-wider text-[#52525B] border-b border-[#F3D8D8]">
+                    <tr>
+                      <th className="px-5 py-3">Receipt</th>
+                      <th className="px-5 py-3">Table</th>
+                      <th className="px-5 py-3">Method / Ref</th>
+                      <th className="px-5 py-3">Status</th>
+                      <th className="px-5 py-3">Total</th>
+                      <th className="px-5 py-3">Time</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F3D8D8]/60">
+                    {restPayments.map((p) => (
+                      <tr key={p.id} className="hover:bg-[#FEF2F2]/40">
+                        <td className="px-5 py-3 font-mono text-xs">{p.id}</td>
+                        <td className="px-5 py-3 font-semibold">{p.tableLabel}</td>
+                        <td className="px-5 py-3 text-xs">
+                          <span className="uppercase font-semibold">{p.method}</span>
+                          {p.utr && <div className="font-mono text-[#52525B]">UTR: {p.utr}</div>}
+                          {p.razorpayPaymentId && (
+                            <div className="font-mono text-[#52525B]">{p.razorpayPaymentId}</div>
+                          )}
+                        </td>
+                        <td className="px-5 py-3">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-bold capitalize ${
+                              p.verificationStatus === 'verified'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : p.verificationStatus === 'pending_verification'
+                                ? 'bg-amber-100 text-amber-900'
+                                : 'bg-red-100 text-red-800'
+                            }`}
+                          >
+                            {p.verificationStatus.replace('_', ' ')}
+                          </span>
+                        </td>
+                        <td className="px-5 py-3 font-bold text-emerald-700">
+                          {formatMoney(p.total, restaurant.currency)}
+                        </td>
+                        <td className="px-5 py-3 text-xs text-[#52525B]">
+                          {formatRelativeTime(p.paidAt)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* TAB 5: SELF-SERVE PAYMENT GATEWAYS (FREE UPI + RAZORPAY) */}
+      {activeTab === 'gateways' && (
+        <section className="space-y-5">
+          {gatewaySavedMsg && (
+            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm font-semibold text-emerald-900 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-700" aria-hidden="true" />
+              {gatewaySavedMsg}
+            </div>
+          )}
+
+          <form onSubmit={handleSaveGateways} className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Free Direct UPI Gateway (upi-gateway architecture) */}
+            <div className="bg-white border border-[#F3D8D8] rounded-2xl p-6 shadow-sm space-y-4">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <span className="p-2 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    <Smartphone className="w-5 h-5" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <h2 className="text-lg font-bold text-[#18181B]">
+                      Free Direct UPI Gateway (0% Fee)
+                    </h2>
+                    <p className="text-xs text-[#52525B]">
+                      Money settles directly into your bank UPI ID via dynamic QR + UTR verification
+                    </p>
+                  </div>
+                </div>
+                <label className="inline-flex items-center gap-1.5 text-xs font-bold">
+                  <input
+                    type="checkbox"
+                    checked={upiEnabled}
+                    onChange={(e) => setUpiEnabled(e.target.checked)}
+                    className="w-4 h-4 accent-emerald-700"
+                  />
+                  Enable
+                </label>
+              </div>
+
+              <div>
+                <label htmlFor="gw-upi-id" className="block text-xs font-bold text-[#18181B]">
+                  Merchant UPI ID (VPA) *
+                </label>
+                <input
+                  id="gw-upi-id"
+                  type="text"
+                  value={upiId}
+                  onChange={(e) => setUpiId(e.target.value)}
+                  placeholder="e.g. yourrestaurant@okaxis or 9876543210@ybl"
+                  className="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#F3D8D8] text-sm font-mono"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="gw-merchant-name" className="block text-xs font-bold text-[#18181B]">
+                  Display Merchant Name on UPI Apps
+                </label>
+                <input
+                  id="gw-merchant-name"
+                  type="text"
+                  value={merchantName}
+                  onChange={(e) => setMerchantName(e.target.value)}
+                  className="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#F3D8D8] text-sm"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="gw-paytm-mid" className="block text-xs font-bold text-[#18181B]">
+                  Paytm for Business MID (Optional — Auto Verification)
+                </label>
+                <input
+                  id="gw-paytm-mid"
+                  type="text"
+                  value={paytmMid}
+                  onChange={(e) => setPaytmMid(e.target.value)}
+                  placeholder="Optional Paytm Merchant ID for auto status check"
+                  className="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#F3D8D8] text-sm font-mono"
+                />
+                <p className="mt-1 text-[11px] text-[#52525B]">
+                  Leave blank to use 12-digit UTR submission + one-click owner confirmation (just like upi-gateway).
+                </p>
+              </div>
+            </div>
+
+            {/* Razorpay Gateway (Cards, UPI, Netbanking) */}
+            <div className="bg-white border border-[#F3D8D8] rounded-2xl p-6 shadow-sm space-y-4">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <span className="p-2 rounded-xl bg-blue-50 text-blue-700 border border-blue-200">
+                    <ShieldCheck className="w-5 h-5" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <h2 className="text-lg font-bold text-[#18181B]">
+                      Razorpay (Cards, Netbanking &amp; UPI)
+                    </h2>
+                    <p className="text-xs text-[#52525B]">
+                      Connect your own Razorpay account for instant card &amp; automated signature verification
+                    </p>
+                  </div>
+                </div>
+                <label className="inline-flex items-center gap-1.5 text-xs font-bold">
+                  <input
+                    type="checkbox"
+                    checked={rzpEnabled}
+                    onChange={(e) => setRzpEnabled(e.target.checked)}
+                    className="w-4 h-4 accent-blue-700"
+                  />
+                  Enable
+                </label>
+              </div>
+
+              <div>
+                <label htmlFor="gw-rzp-id" className="block text-xs font-bold text-[#18181B]">
+                  Razorpay Key ID
+                </label>
+                <input
+                  id="gw-rzp-id"
+                  type="text"
+                  value={rzpKeyId}
+                  onChange={(e) => setRzpKeyId(e.target.value)}
+                  placeholder="rzp_test_xxxxxxxxxxxx or rzp_live_xxxxxxxxxxxx"
+                  className="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#F3D8D8] text-sm font-mono"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="gw-rzp-secret" className="block text-xs font-bold text-[#18181B]">
+                  Razorpay Key Secret
+                </label>
+                <input
+                  id="gw-rzp-secret"
+                  type="password"
+                  value={rzpKeySecret}
+                  onChange={(e) => setRzpKeySecret(e.target.value)}
+                  placeholder="Used on /api/payments/razorpay-verify to verify HMAC signature"
+                  className="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#F3D8D8] text-sm font-mono"
+                />
+              </div>
+
+              <div className="pt-2 border-t border-[#F3D8D8] flex items-center justify-between">
+                <label className="inline-flex items-center gap-2 text-sm font-semibold text-[#18181B]">
+                  <input
+                    type="checkbox"
+                    checked={cashEnabled}
+                    onChange={(e) => setCashEnabled(e.target.checked)}
+                    className="w-4 h-4 accent-[#DC2626]"
+                  />
+                  Allow Cash at Table
+                </label>
+
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-sm font-semibold shadow-sm"
+                >
+                  Save Payment Gateways
+                </button>
+              </div>
+            </div>
+          </form>
+        </section>
+      )}
+
+      {/* TAB 6: LINKS & CUSTOM DOMAIN */}
+      {activeTab === 'domain' && (
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {settingsSavedMsg && (
+            <div className="lg:col-span-12 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm font-semibold text-emerald-900 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-700" aria-hidden="true" />
+              {settingsSavedMsg}
+            </div>
+          )}
+
+          <form
+            onSubmit={handleSaveSlugAndProfile}
+            className="lg:col-span-6 bg-white border border-[#F3D8D8] rounded-2xl p-5 shadow-sm space-y-4"
+          >
+            <div className="flex items-center gap-2">
+              <Link2 className="w-5 h-5 text-[#DC2626]" aria-hidden="true" />
+              <h2 className="text-lg font-bold text-[#18181B]">Hosted Restaurant Link</h2>
+            </div>
+
+            <div>
+              <label htmlFor="slug-input" className="block text-xs font-bold text-[#18181B]">
+                Restaurant URL Slug
+              </label>
+              <input
+                id="slug-input"
+                type="text"
+                value={slugInput}
+                onChange={(e) => setSlugInput(e.target.value)}
+                className="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#F3D8D8] text-sm font-mono"
+              />
+              <p className="mt-1 text-xs text-[#52525B] font-mono break-all">
+                Public URL: {hostedPublicUrl}
+              </p>
+            </div>
+
+            <div>
+              <label htmlFor="tagline-input" className="block text-xs font-bold text-[#18181B]">
+                Public Tagline
+              </label>
+              <input
+                id="tagline-input"
+                type="text"
+                value={taglineInput}
+                onChange={(e) => setTaglineInput(e.target.value)}
+                className="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#F3D8D8] text-sm"
+              />
+            </div>
+
+            <div>
+              <span className="block text-xs font-bold text-[#18181B] mb-1.5">
+                Subscription Plan
+              </span>
+              <div className="grid grid-cols-3 gap-2">
+                {(['starter', 'pro', 'enterprise'] as PlanTier[]).map((tier) => (
+                  <button
+                    key={tier}
+                    type="button"
+                    onClick={() => onUpdateSettings(restaurant.id, { plan: tier })}
+                    className={`p-2.5 rounded-xl border text-left text-xs ${
+                      restaurant.plan === tier
+                        ? 'bg-[#18181B] text-white border-[#18181B]'
+                        : 'bg-[#FFFDFB] text-[#18181B] border-[#F3D8D8]'
+                    }`}
+                  >
+                    <div className="font-bold">{PLAN_PRICING[tier].name}</div>
+                    <div className="opacity-75">₹{PLAN_PRICING[tier].monthly}/mo</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              className="px-5 py-2.5 rounded-xl bg-[#18181B] hover:bg-zinc-800 text-white text-sm font-semibold"
+            >
+              Save Link &amp; Profile
+            </button>
+          </form>
+
+          <form
+            onSubmit={handleSaveDomain}
+            className="lg:col-span-6 bg-white border border-[#F3D8D8] rounded-2xl p-5 shadow-sm space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Globe className="w-5 h-5 text-[#DC2626]" aria-hidden="true" />
+                <h2 className="text-lg font-bold text-[#18181B]">Custom Restaurant Domain</h2>
+              </div>
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                  restaurant.customDomain.status === 'verified'
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : restaurant.customDomain.status === 'pending_dns'
+                    ? 'bg-amber-100 text-amber-900'
+                    : 'bg-slate-100 text-slate-700'
+                }`}
+              >
+                {restaurant.customDomain.status === 'verified'
+                  ? 'Verified'
+                  : restaurant.customDomain.status === 'pending_dns'
+                  ? 'Pending DNS'
+                  : 'Not Configured'}
+              </span>
+            </div>
+
+            <p className="text-sm text-[#52525B]">
+              Serve your QR menu on your own domain (e.g. <span className="font-mono">menu.yourrestaurant.in</span>). Once saved, verify it inside Platform Admin.
+            </p>
+
+            <div>
+              <label htmlFor="custom-domain-input" className="block text-xs font-bold text-[#18181B]">
+                Custom Domain / Subdomain
+              </label>
+              <input
+                id="custom-domain-input"
+                type="text"
+                value={domainInput}
+                onChange={(e) => setDomainInput(e.target.value)}
+                placeholder="menu.yourrestaurant.in"
+                className="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#F3D8D8] text-sm font-mono"
+              />
+            </div>
+
+            {restaurant.customDomain.domain && (
+              <div className="p-3.5 rounded-xl bg-[#FFFDFB] border border-[#F3D8D8] space-y-2 text-xs">
+                <div className="font-bold text-[#18181B] uppercase tracking-wider">
+                  Required DNS Records
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 font-mono">
+                  <div className="p-2 rounded bg-white border border-[#F3D8D8]">
+                    <div className="text-[#52525B]">Type: CNAME</div>
+                    <div className="font-bold text-[#18181B] break-all">
+                      {restaurant.customDomain.domain} → cname.vercel-dns.com
+                    </div>
+                  </div>
+                  <div className="p-2 rounded bg-white border border-[#F3D8D8]">
+                    <div className="text-[#52525B]">Type: TXT (_verify)</div>
+                    <div className="font-bold text-[#18181B] break-all">
+                      {restaurant.customDomain.verificationToken}
+                    </div>
+                  </div>
+                </div>
+
+                {restaurant.customDomain.status === 'verified' && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onPreviewCustomDomain(
+                        restaurant.customDomain.domain,
+                        restaurant.tables[0]?.id
+                      )
+                    }
+                    className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                    Preview Custom Domain Live ({restaurant.customDomain.domain})
+                  </button>
+                )}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              className="px-5 py-2.5 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-sm font-semibold"
+            >
+              Save Custom Domain
+            </button>
+          </form>
+        </section>
+      )}
+
+      {/* MODAL: ADD / EDIT MENU ITEM */}
+      <Modal
+        open={showDishModal}
+        onClose={() => setShowDishModal(false)}
+        title={editingDish ? 'Edit Menu Item' : 'Add Menu Item'}
+        subtitle={`For ${restaurant.name}`}
+      >
+        <form onSubmit={handleSaveDish} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="dish-name" className="block text-xs font-bold text-[#18181B]">
+                Dish Name *
+              </label>
+              <input
+                id="dish-name"
+                required
+                type="text"
+                value={dName}
+                onChange={(e) => setDName(e.target.value)}
+                placeholder="e.g. Paneer Tikka Masala"
+                className="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#F3D8D8] text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="dish-category" className="block text-xs font-bold text-[#18181B]">
+                Category *
+              </label>
+              <input
+                id="dish-category"
+                required
+                list="category-suggestions"
+                type="text"
+                value={dCategory}
+                onChange={(e) => setDCategory(e.target.value)}
+                className="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#F3D8D8] text-sm"
+              />
+              <datalist id="category-suggestions">
+                <option value="Starters" />
+                <option value="Mains" />
+                <option value="Wood-Fired Pizza" />
+                <option value="Drinks" />
+                <option value="Desserts" />
+              </datalist>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <label htmlFor="dish-price" className="block text-xs font-bold text-[#18181B]">
+                Price ({restaurant.currency}) *
+              </label>
+              <input
+                id="dish-price"
+                required
+                type="number"
+                inputMode="decimal"
+                step="0.5"
+                min="1"
+                value={dPrice}
+                onChange={(e) => setDPrice(e.target.value)}
+                className="mt-1 w-full px-3 py-2.5 rounded-xl border border-[#F3D8D8] text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="dish-prep" className="block text-xs font-bold text-[#18181B]">
+                Prep (mins)
+              </label>
+              <input
+                id="dish-prep"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                value={dPrep}
+                onChange={(e) => setDPrep(e.target.value)}
+                className="mt-1 w-full px-3 py-2.5 rounded-xl border border-[#F3D8D8] text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="dish-cal" className="block text-xs font-bold text-[#18181B]">
+                Calories
+              </label>
+              <input
+                id="dish-cal"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                placeholder="Optional"
+                value={dCalories}
+                onChange={(e) => setDCalories(e.target.value)}
+                className="mt-1 w-full px-3 py-2.5 rounded-xl border border-[#F3D8D8] text-sm"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="dish-desc" className="block text-xs font-bold text-[#18181B]">
+              Description
+            </label>
+            <textarea
+              id="dish-desc"
+              rows={2}
+              value={dDesc}
+              onChange={(e) => setDDesc(e.target.value)}
+              className="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#F3D8D8] text-sm"
+            />
+          </div>
+
+          <div>
+            <span className="block text-xs font-bold text-[#18181B] mb-1.5">
+              Dietary &amp; Highlight Tags
+            </span>
+            <div className="flex flex-wrap gap-2">
+              {DIETARY_OPTIONS.map((opt) => {
+                const selected = dDietary.includes(opt.id);
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() =>
+                      setDDietary((prev) =>
+                        selected ? prev.filter((t) => t !== opt.id) : [...prev, opt.id]
+                      )
+                    }
+                    className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
+                      selected
+                        ? 'bg-[#18181B] text-white border-[#18181B]'
+                        : 'bg-white text-[#52525B] border-[#F3D8D8] hover:bg-[#FEF2F2]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <label className="flex items-center gap-2.5 text-sm font-medium text-[#18181B]">
+            <input
+              type="checkbox"
+              checked={dAvailable}
+              onChange={(e) => setDAvailable(e.target.checked)}
+              className="w-4 h-4 accent-[#DC2626]"
+            />
+            Currently available to order
+          </label>
+
+          <div className="pt-2 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowDishModal(false)}
+              className="px-4 py-2.5 rounded-xl border border-[#F3D8D8] text-sm font-semibold text-[#52525B]"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="px-5 py-2.5 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-sm font-semibold shadow-sm"
+            >
+              {editingDish ? 'Save Changes' : 'Add to Menu'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}

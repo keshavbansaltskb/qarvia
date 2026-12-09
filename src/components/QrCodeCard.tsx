@@ -76,6 +76,8 @@ export function QrCodeCard({
             img { width: 230px; height: 230px; margin: 20px auto; display: block; }
             p { font-size: 13px; color: #475569; margin: 4px 0; }
             .url { font-size: 10px; color: #94A3B8; word-break: break-all; margin-top: 12px; }
+            .powered { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 14px; padding-top: 10px; border-top: 1px solid #F1E4E4; font-size: 9px; letter-spacing: 1px; text-transform: uppercase; color: #94A3B8; }
+            .powered img { width: 16px; height: 16px; margin: 0; display: inline-block; }
           </style>
         </head>
         <body>
@@ -87,6 +89,7 @@ export function QrCodeCard({
             <p><strong>Scan to view menu &amp; order</strong></p>
             <p>Call your waiter or pay at your table anytime</p>
             <div class="url">${tableUrl}</div>
+            <div class="powered"><img src="${window.location.origin}/brand-logo.png" alt="" /> Powered by Qarvia</div>
           </div>
           <script>window.onload = () => { window.print(); };</script>
         </body>

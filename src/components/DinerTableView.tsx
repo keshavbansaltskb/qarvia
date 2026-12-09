@@ -508,6 +508,8 @@ export function DinerTableView({
             .sub { text-align: center; font-size: 12px; color: #555; margin-bottom: 16px; }
             .row { display: flex; justify-content: space-between; margin: 6px 0; font-size: 13px; }
             .total { border-top: 1px solid #111; padding-top: 8px; margin-top: 8px; font-weight: 700; font-size: 15px; }
+            .powered { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 14px; font-size: 10px; color: #666; }
+            .powered img { width: 16px; height: 16px; }
           </style>
         </head>
         <body>
@@ -522,6 +524,7 @@ export function DinerTableView({
             <div class="row"><span>Tip</span><span>${formatMoney(receipt.tip, restaurant.currency)}</span></div>
             <div class="row total"><span>Total Paid</span><span>${formatMoney(receipt.total, restaurant.currency)}</span></div>
           </div>
+          <div class="powered"><img src="${window.location.origin}/brand-logo.png" alt="" /> Powered by Qarvia</div>
           <script>window.onload = () => window.print();</script>
         </body>
       </html>

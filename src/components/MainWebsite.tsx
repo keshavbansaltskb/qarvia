@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { PlanTier, Restaurant } from '../types';
 import { PLAN_PRICING } from '../data/seed';
+import { BrandLogo } from './BrandLogo';
 
 interface MainWebsiteProps {
   restaurants: Restaurant[];
@@ -378,6 +379,7 @@ export function MainWebsite({
       {/* Clean SaaS Footer */}
       <footer className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 border-t border-[#F3D8D8] flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#52525B]">
         <div className="flex items-center gap-2">
+          <BrandLogo className="w-6 h-6" />
           <span className="font-bold text-[#18181B]">Qarvia</span>
           <span>•</span>
           <span>Multi-Restaurant QR Ordering &amp; Payment SaaS</span>

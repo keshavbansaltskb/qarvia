@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { QrCode, Store, UserPlus } from 'lucide-react';
+import { Store, UserPlus } from 'lucide-react';
 import type { AppRoute, PlanTier } from './types';
 import { useRestaurantStore } from './store/useRestaurantStore';
+import { BrandLogo } from './components/BrandLogo';
 import { MainWebsite } from './components/MainWebsite';
 import { AuthPortal } from './components/AuthPortal';
 import { RestaurantDashboard } from './components/RestaurantDashboard';
@@ -165,9 +166,7 @@ export function App() {
               onClick={() => navigate({ view: 'home' })}
               className="inline-flex items-center gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626] rounded-xl px-1"
             >
-              <span className="w-9 h-9 rounded-xl bg-[#DC2626] text-white flex items-center justify-center shadow-sm shrink-0">
-                <QrCode className="w-5 h-5" aria-hidden="true" />
-              </span>
+              <BrandLogo className="w-9 h-9 drop-shadow-sm" />
               <div className="whitespace-nowrap">
                 <span className="font-bold text-lg text-[#18181B] block leading-none tracking-tight">
                   Qarvia
@@ -372,15 +371,18 @@ export function App() {
                   onCompletePayment={store.completeTablePayment}
                 />
               </div>
-              <footer className="py-4 text-center text-xs text-[#52525B] border-t border-[#F3D8D8]/60 bg-white/70">
-                Powered by{' '}
-                <button
-                  type="button"
-                  onClick={() => navigate({ view: 'home' })}
-                  className="font-semibold text-[#18181B] hover:text-[#DC2626]"
-                >
-                  Qarvia
-                </button>
+              <footer className="py-4 flex items-center justify-center gap-1.5 text-xs text-[#52525B] border-t border-[#F3D8D8]/60 bg-white/70">
+                <BrandLogo className="w-5 h-5" />
+                <span>
+                  Powered by{' '}
+                  <button
+                    type="button"
+                    onClick={() => navigate({ view: 'home' })}
+                    className="font-semibold text-[#18181B] hover:text-[#DC2626]"
+                  >
+                    Qarvia
+                  </button>
+                </span>
               </footer>
             </div>
           ) : (

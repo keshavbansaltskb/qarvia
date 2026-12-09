@@ -12,6 +12,7 @@ import {
 import type { PlanTier, Restaurant } from '../types';
 import { PLAN_PRICING } from '../data/seed';
 import { slugify } from '../store/useRestaurantStore';
+import { BrandLogo } from './BrandLogo';
 
 interface AuthPortalProps {
   initialMode: 'signup' | 'login';
@@ -246,6 +247,16 @@ export function AuthPortal({
         </div>
 
         <div className="p-6 sm:p-8">
+          <div className="mb-5 flex items-center gap-2.5 pb-5 border-b border-[#F3D8D8]">
+            <BrandLogo className="w-9 h-9" />
+            <div>
+              <span className="font-bold text-sm text-[#18181B] block leading-none">
+                Qarvia
+              </span>
+              <span className="text-[11px] text-[#52525B]">Smart Dining Platform</span>
+            </div>
+          </div>
+
           {error && (
             <div
               role="alert"

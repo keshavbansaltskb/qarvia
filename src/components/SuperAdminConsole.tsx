@@ -28,6 +28,7 @@ import type {
 } from '../types';
 import { PLAN_PRICING } from '../data/seed';
 import { formatMoney, formatRelativeTime } from '../utils/qr';
+import { BrandLogo } from './BrandLogo';
 
 interface SuperAdminConsoleProps {
   adminToken: string | null;
@@ -213,9 +214,7 @@ export function SuperAdminConsole({
       <div className="max-w-md mx-auto px-4 py-14">
         <div className="bg-white border border-[#F3D8D8] rounded-3xl p-7 shadow-xl space-y-5">
           <div className="flex items-center gap-3">
-            <span className="p-3 rounded-2xl bg-[#18181B] text-amber-300">
-              <ShieldCheck className="w-6 h-6" aria-hidden="true" />
-            </span>
+            <BrandLogo className="w-12 h-12 drop-shadow-sm" alt="Qarvia logo" />
             <div>
               <h1 className="text-xl font-extrabold text-[#18181B]">
                 Platform Super Admin
@@ -291,29 +290,32 @@ export function SuperAdminConsole({
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
       {/* Header */}
       <section className="bg-[#18181B] text-white rounded-3xl p-6 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-300">
-              <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-              Platform Owner Console
-            </span>
-            <span
-              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                cloudDatabaseConnected
-                  ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/30'
-                  : 'bg-amber-500/20 text-amber-200 border border-amber-400/30'
-              }`}
-            >
-              <Database className="w-3 h-3" aria-hidden="true" />
-              {cloudDatabaseConnected ? 'Supabase Postgres Connected' : 'Local Storage Mode'}
-            </span>
+        <div className="flex items-start gap-3">
+          <BrandLogo className="w-11 h-11 drop-shadow-md" alt="Qarvia logo" />
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-300">
+                <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                Platform Owner Console
+              </span>
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                  cloudDatabaseConnected
+                    ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/30'
+                    : 'bg-amber-500/20 text-amber-200 border border-amber-400/30'
+                }`}
+              >
+                <Database className="w-3 h-3" aria-hidden="true" />
+                {cloudDatabaseConnected ? 'Supabase Postgres Connected' : 'Local Storage Mode'}
+              </span>
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-white">
+              Qarvia — Platform Analytics &amp; Domains
+            </h1>
+            <p className="text-sm text-zinc-300">
+              Monitor all registered restaurants, platform sales (GMV), SaaS MRR, and custom domain DNS verifications.
+            </p>
           </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-white">
-            Qarvia — Platform Analytics &amp; Domains
-          </h1>
-          <p className="text-sm text-zinc-300">
-            Monitor all registered restaurants, platform sales (GMV), SaaS MRR, and custom domain DNS verifications.
-          </p>
         </div>
 
         <div className="flex flex-wrap gap-2">

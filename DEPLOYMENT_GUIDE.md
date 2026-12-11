@@ -84,7 +84,31 @@ git push -u origin main
 
 ---
 
-## 6. Testing Checklist on Live Domain
+## 6. Connect the Admin Console Subdomain (`adminqarvia.keshavbansal.in`)
+
+The admin panel is a dedicated, sidebar-based console. It detects the admin hostname automatically and opens the login screen at its root.
+
+1. In the same Vercel project, go to **Settings -> Domains -> Add Domain**.
+2. Enter `adminqarvia.keshavbansal.in` and click **Add**.
+3. Vercel will show a DNS record (usually):
+   - **Type:** `CNAME`
+   - **Name:** `adminqarvia`
+   - **Value:** `cname.vercel-dns.com`
+4. Add that CNAME record in your `keshavbansal.in` DNS provider (Cloudflare / GoDaddy / Namecheap / Hostinger).
+5. Wait for SSL to be issued, then open **`https://adminqarvia.keshavbansal.in`**.
+6. Sign in with `SUPER_ADMIN_EMAIL` and `SUPER_ADMIN_PASSWORD` from the Vercel **Production** environment variables.
+
+**Admin routes:**
+- `https://adminqarvia.keshavbansal.in` → Admin login / dashboard (automatic hostname detection)
+- `https://adminqarvia.keshavbansal.in/restaurants` → Restaurants section
+- `https://resturant.keshavbansal.in/admin` → Same admin console (fallback on the main domain)
+- `https://resturant.keshavbansal.in/super-admin` → Backward-compatible alias
+
+> Important: After changing `SUPER_ADMIN_EMAIL` or `SUPER_ADMIN_PASSWORD` in Vercel, redeploy the project so the new environment values are picked up.
+
+---
+
+## 7. Testing Checklist on Live Domain
 
 1. **Restaurant Sign Up + Email OTP**: Visit `https://resturant.keshavbansal.in/signup`, register a restaurant, verify the 6-digit email OTP from your inbox, and land on `/dashboard/<slug>`.
 2. **Payment Gateways (Self-Serve per Restaurant)**:
@@ -92,4 +116,4 @@ git push -u origin main
    - Add your **Merchant UPI ID** (0% fee dynamic QR + 12-digit UTR verification, optionally with Paytm Business MID) and/or your **Razorpay Key ID & Secret** (test mode `rzp_test_...`).
 3. **Table QR Scan -> Order -> Waiter Call -> Payment**:
    - Open **Tables & QRs**, scan a table QR with your phone, place an order, call the waiter, and pay via UPI (submit UTR -> confirm in **Sales & UTR Verify**) or Razorpay.
-4. **Platform Super Admin**: Visit `https://resturant.keshavbansal.in/super-admin` (or footer `Platform Admin` link), sign in with `SUPER_ADMIN_EMAIL` & `SUPER_ADMIN_PASSWORD`, view all restaurants & GMV sales, and verify custom domains.
+4. **Platform Super Admin**: Visit `https://adminqarvia.keshavbansal.in` (or the footer `Platform Admin` link), sign in with `SUPER_ADMIN_EMAIL` & `SUPER_ADMIN_PASSWORD`, and manage restaurants, GMV sales, payments, waiter calls, and custom domains from the sidebar dashboard.

@@ -138,9 +138,18 @@ export interface SessionState {
   superAdminToken: string | null;
 }
 
+export type AdminSection =
+  | 'overview'
+  | 'restaurants'
+  | 'orders'
+  | 'payments'
+  | 'domains'
+  | 'calls'
+  | 'settings';
+
 export type AppRoute =
   | { view: 'home' }
   | { view: 'auth'; mode: 'signup' | 'login' }
   | { view: 'dashboard'; slug?: string }
   | { view: 'storefront'; slug?: string; customDomain?: string; tableId?: string }
-  | { view: 'super-admin' };
+  | { view: 'super-admin'; section?: AdminSection };

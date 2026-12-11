@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Store, UserPlus } from 'lucide-react';
 import type { AppRoute, PlanTier } from './types';
 import { useRestaurantStore } from './store/useRestaurantStore';
+import { getAdminLoginUrl, isAdminHostname, parseAdminSection } from './utils/admin';
 import { BrandLogo } from './components/BrandLogo';
 import { MainWebsite } from './components/MainWebsite';
 import { AuthPortal } from './components/AuthPortal';
@@ -19,9 +20,30 @@ function parseLocationRoute(): AppRoute {
   const raw = pathname !== '/' ? pathname : hash;
   const parts = raw.split('/').filter(Boolean);
 
+  // The dedicated admin subdomain always opens the admin console. Admin section
+  // paths (e.g. /restaurants) are deep-linkable; other paths still resolve
+  // normally so "Manage" can open an owner dashboard from the admin host.
+  if (isAdminHostname()) {
+    const adminSection = parseAdminSection(parts[0]);
+    if (parts.length === 0 || adminSection) {
+      return { view: 'super-admin', section: adminSection ?? 'overview' };
+    }
+  }
+
   if (parts[0] === 'signup') return { view: 'auth', mode: 'signup' };
   if (parts[0] === 'login') return { view: 'auth', mode: 'login' };
-  if (parts[0] === 'super-admin') return { view: 'super-admin' };
+  if (parts[0] === 'admin') {
+    return {
+      view: 'super-admin',
+      section: parseAdminSection(parts[1]) ?? 'overview',
+    };
+  }
+  if (parts[0] === 'super-admin') {
+    return {
+      view: 'super-admin',
+      section: parseAdminSection(parts[1]) ?? 'overview',
+    };
+  }
   if (parts[0] === 'dashboard') {
     return {
       view: 'dashboard',
@@ -49,7 +71,14 @@ function parseLocationRoute(): AppRoute {
 function routeToPath(next: AppRoute): string {
   if (next.view === 'home') return '/';
   if (next.view === 'auth') return next.mode === 'signup' ? '/signup' : '/login';
-  if (next.view === 'super-admin') return '/super-admin';
+  if (next.view === 'super-admin') {
+    if (isAdminHostname()) {
+      return next.section && next.section !== 'overview' ? `/${next.section}` : '/';
+    }
+    return next.section && next.section !== 'overview'
+      ? `/admin/${next.section}`
+      : '/admin';
+  }
   if (next.view === 'dashboard') {
     return next.slug ? `/dashboard/${encodeURIComponent(next.slug)}` : '/dashboard';
   }
@@ -94,11 +123,17 @@ export function App() {
   }, []);
 
   const navigate = (next: AppRoute) => {
-    const targetPath = routeToPath(next);
+    // On the admin subdomain, "home" is always the admin console (never the
+    // public marketing site). This keeps the logo and storefront links sane.
+    const resolved: AppRoute =
+      isAdminHostname() && next.view === 'home'
+        ? { view: 'super-admin', section: 'overview' }
+        : next;
+    const targetPath = routeToPath(resolved);
     if (window.location.pathname + window.location.hash !== targetPath) {
       window.history.pushState({}, '', targetPath);
     }
-    setRoute(next);
+    setRoute(resolved);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -154,8 +189,8 @@ export function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FFFDFB] text-[#18181B]">
-      {/* Show SaaS Platform Navbar ONLY on platform pages, NOT on customer QR storefronts */}
-      {!isPublicStorefront && (
+      {/* Show SaaS Platform Navbar ONLY on platform pages, NOT on customer QR storefronts or the admin console */}
+      {!isPublicStorefront && route.view !== 'super-admin' && (
         <nav
           aria-label="Primary navigation"
           className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-[#F3D8D8] no-print"
@@ -267,7 +302,14 @@ export function App() {
             }}
             onGoLogin={() => navigate({ view: 'auth', mode: 'login' })}
             onGoDashboard={(slug) => navigate({ view: 'dashboard', slug })}
-            onGoSuperAdmin={() => navigate({ view: 'super-admin' })}
+            onGoSuperAdmin={() => {
+              const adminUrl = getAdminLoginUrl();
+              if (adminUrl.startsWith(`${window.location.origin}/`)) {
+                navigate({ view: 'super-admin', section: 'overview' });
+                return;
+              }
+              window.location.assign(adminUrl);
+            }}
             onOpenStorefront={(slug, tableId) =>
               navigate({ view: 'storefront', slug, tableId })
             }
@@ -408,6 +450,10 @@ export function App() {
         {route.view === 'super-admin' && (
           <SuperAdminConsole
             adminToken={store.session.superAdminToken}
+            activeSection={route.section ?? 'overview'}
+            onSectionChange={(section) =>
+              navigate({ view: 'super-admin', section })
+            }
             cloudDatabaseConnected={store.cloudDatabaseConnected}
             restaurants={store.restaurants}
             orders={store.orders}
@@ -425,6 +471,8 @@ export function App() {
               navigate({ view: 'storefront', customDomain: domain })
             }
             onResetDemo={store.resetDemoData}
+            onVerifyPaymentRecord={store.verifyPaymentRecord}
+            onUpdateWaiterCallStatus={store.updateWaiterCallStatus}
           />
         )}
       </main>

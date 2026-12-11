@@ -83,4 +83,11 @@ function localVercelApiPlugin(): Plugin {
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), localVercelApiPlugin()],
+  server: {
+    // Unrelated workspace folders (and build output) must not trigger page
+    // reloads while the dev server is running.
+    watch: {
+      ignored: ['**/varsity-rack/**', '**/dist/**'],
+    },
+  },
 });

@@ -28,7 +28,6 @@ interface SuperAdminConsoleProps {
   onInspectRestaurant: (restaurant: Restaurant) => void;
   onOpenStorefront: (slug: string) => void;
   onPreviewCustomDomain: (domain: string) => void;
-  onResetDemo: () => void;
   onVerifyPaymentRecord: (paymentId: string, status: 'verified' | 'rejected') => void;
   onUpdateWaiterCallStatus: (callId: string, status: WaiterCallStatus) => void;
 }
@@ -48,7 +47,6 @@ export function SuperAdminConsole({
   onInspectRestaurant,
   onOpenStorefront,
   onPreviewCustomDomain,
-  onResetDemo,
   onVerifyPaymentRecord,
   onUpdateWaiterCallStatus,
 }: SuperAdminConsoleProps) {
@@ -166,7 +164,6 @@ export function SuperAdminConsole({
       onInspectRestaurant={onInspectRestaurant}
       onOpenStorefront={onOpenStorefront}
       onPreviewCustomDomain={onPreviewCustomDomain}
-      onResetDemo={onResetDemo}
       onVerifyPaymentRecord={onVerifyPaymentRecord}
       onUpdateWaiterCallStatus={onUpdateWaiterCallStatus}
     />

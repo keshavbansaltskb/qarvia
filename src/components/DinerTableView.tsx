@@ -129,9 +129,20 @@ export function DinerTableView({
   // Payment form
   const [tipPreset, setTipPreset] = useState<'0' | '10' | '15' | '18' | 'custom'>('10');
   const [customTip, setCustomTip] = useState('50');
+  const [platformRazorpay, setPlatformRazorpay] = useState(false);
+  const restaurantRazorpayReady =
+    Boolean(restaurant.paymentConfig.razorpayKeyId) &&
+    Boolean(
+      restaurant.paymentConfig.razorpayKeySecret ||
+        restaurant.paymentConfig.hasRazorpaySecret ||
+        platformRazorpay
+    );
+  const razorpayAvailable =
+    platformRazorpay ||
+    (restaurant.paymentConfig.razorpayEnabled && restaurantRazorpayReady);
   const defaultMethod: PaymentMethod = restaurant.paymentConfig.upiEnabled
     ? 'upi'
-    : restaurant.paymentConfig.razorpayEnabled
+    : razorpayAvailable
     ? 'razorpay'
     : 'cash';
   const [payMethod, setPayMethod] = useState<PaymentMethod>(defaultMethod);
@@ -144,6 +155,21 @@ export function DinerTableView({
 
   // Toast feedback
   const [bannerMessage, setBannerMessage] = useState<string | null>(null);
+
+  // Platform-level Razorpay makes card checkout available even before an owner
+  // connects their own gateway keys.
+  useEffect(() => {
+    let active = true;
+    fetch('/api/payments/config')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { razorpayEnabled?: boolean } | null) => {
+        if (active && data?.razorpayEnabled) setPlatformRazorpay(true);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const showToast = (msg: string) => {
     setBannerMessage(msg);
@@ -387,13 +413,8 @@ export function DinerTableView({
     }
 
     if (payMethod === 'razorpay') {
-      if (
-        !restaurant.paymentConfig.razorpayEnabled ||
-        !restaurant.paymentConfig.razorpayKeyId ||
-        (!restaurant.paymentConfig.razorpayKeySecret &&
-          !restaurant.paymentConfig.hasRazorpaySecret)
-      ) {
-        setPaymentError('Razorpay keys are not configured for this restaurant yet.');
+      if (!razorpayAvailable) {
+        setPaymentError('Card payments are not configured for this restaurant yet.');
         return;
       }
       setPayBusy(true);
@@ -1407,7 +1428,7 @@ export function DinerTableView({
                   </button>
                 )}
 
-                {restaurant.paymentConfig.razorpayEnabled && (
+                {razorpayAvailable && (
                   <button
                     type="button"
                     onClick={() => {

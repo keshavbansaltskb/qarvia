@@ -10,6 +10,8 @@ import {
   CreditCard,
   Edit3,
   ExternalLink,
+  FileText,
+  FileUp,
   Globe,
   Link2,
   LogOut,
@@ -19,9 +21,12 @@ import {
   Receipt,
   ShieldCheck,
   Smartphone,
+  Sparkles,
   Store,
   Trash2,
+  Upload,
   UtensilsCrossed,
+  X,
   XCircle,
 } from 'lucide-react';
 import type {
@@ -37,7 +42,8 @@ import type {
   WaiterCall,
   WaiterCallStatus,
 } from '../types';
-import { PLAN_PRICING } from '../data/seed';
+import { getTableLimit, PLAN_PRICING } from '../data/plans';
+import { parseMenuText, type ParsedMenuItem } from '../utils/menuPdf';
 import { Modal } from './Modal';
 import { QrCodeCard } from './QrCodeCard';
 import { CategoryIcon, DietaryBadges } from './DishArtwork';
@@ -67,9 +73,13 @@ interface RestaurantDashboardProps {
   onVerifyPaymentRecord: (paymentId: string, status: 'verified' | 'rejected') => void;
   onSetCustomDomain: (restaurantId: string, domain: string) => void;
   onAddMenuItem: (restaurantId: string, item: Omit<MenuItem, 'id'>) => void;
+  onImportMenuItems: (restaurantId: string, items: Omit<MenuItem, 'id'>[]) => void;
   onUpdateMenuItem: (restaurantId: string, itemId: string, patch: Partial<MenuItem>) => void;
   onDeleteMenuItem: (restaurantId: string, itemId: string) => void;
-  onAddTable: (restaurantId: string, table: Omit<TableConfig, 'id'>) => void;
+  onAddTable: (
+    restaurantId: string,
+    table: Omit<TableConfig, 'id'>
+  ) => TableConfig | null;
   onDeleteTable: (restaurantId: string, tableId: string) => void;
   onAdvanceOrderStatus: (orderId: string, status: OrderStatus) => void;
   onUpdateWaiterCallStatus: (callId: string, status: WaiterCallStatus) => void;
@@ -120,6 +130,7 @@ export function RestaurantDashboard({
   onVerifyPaymentRecord,
   onSetCustomDomain,
   onAddMenuItem,
+  onImportMenuItems,
   onUpdateMenuItem,
   onDeleteMenuItem,
   onAddTable,
@@ -155,6 +166,18 @@ export function RestaurantDashboard({
   const [newTableLabel, setNewTableLabel] = useState('');
   const [newTableZone, setNewTableZone] = useState('Main Hall');
   const [newTableSeats, setNewTableSeats] = useState('4');
+  const [tableLimitMsg, setTableLimitMsg] = useState('');
+
+  // PDF / pasted menu import
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [importError, setImportError] = useState('');
+  const [importBusy, setImportBusy] = useState(false);
+  const [importFileName, setImportFileName] = useState('');
+  const [pasteText, setPasteText] = useState('');
+  const [parsedItems, setParsedItems] = useState<ParsedMenuItem[]>([]);
+
+  // Post-signup setup checklist
+  const [setupDismissed, setSetupDismissed] = useState(false);
 
   // Domain & settings
   const [slugInput, setSlugInput] = useState(restaurant.slug);
@@ -174,6 +197,11 @@ export function RestaurantDashboard({
   const [rzpKeySecret, setRzpKeySecret] = useState(restaurant.paymentConfig.razorpayKeySecret);
   const [cashEnabled, setCashEnabled] = useState(restaurant.paymentConfig.cashEnabled);
   const [gatewaySavedMsg, setGatewaySavedMsg] = useState('');
+  const [upiVerification, setUpiVerification] = useState<{
+    verified: boolean;
+    message: string;
+  }>({ verified: Boolean(restaurant.paymentConfig.upiVerified), message: '' });
+  const [upiVerifyBusy, setUpiVerifyBusy] = useState(false);
 
   const restOrders = useMemo(
     () => orders.filter((o) => o.restaurantId === restaurant.id),
@@ -196,6 +224,19 @@ export function RestaurantDashboard({
 
   const openCallsCount = restCalls.filter((c) => c.status !== 'resolved').length;
   const activeOrdersCount = restOrders.filter((o) => o.status !== 'served').length;
+
+  const tableLimit = getTableLimit(restaurant.plan);
+  const atTableLimit = tableLimit !== null && restaurant.tables.length >= tableLimit;
+  const hasPaymentSetup =
+    Boolean(restaurant.paymentConfig.upiEnabled && restaurant.paymentConfig.upiId.trim()) ||
+    Boolean(
+      restaurant.paymentConfig.razorpayEnabled &&
+        (restaurant.paymentConfig.razorpayKeyId || restaurant.paymentConfig.hasRazorpaySecret)
+    );
+  const showSetupGuide =
+    !restaurant.isDemo &&
+    !setupDismissed &&
+    (!hasPaymentSetup || restaurant.customDomain.status === 'none');
 
   const groupedMenu = useMemo(() => {
     const map = new Map<string, MenuItem[]>();
@@ -264,13 +305,133 @@ export function RestaurantDashboard({
 
   const handleAddTableSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (atTableLimit) {
+      setTableLimitMsg(
+        `Starter includes ${tableLimit} table QR codes. Upgrade to Pro Growth for unlimited tables.`
+      );
+      return;
+    }
     const nextNum = restaurant.tables.length + 1;
-    onAddTable(restaurant.id, {
+    const created = onAddTable(restaurant.id, {
       label: newTableLabel.trim() || `Table ${nextNum}`,
       zone: newTableZone.trim() || 'Main Hall',
       seats: Math.max(1, Number(newTableSeats) || 4),
     });
+    if (!created) {
+      setTableLimitMsg(
+        `You've reached the ${tableLimit}-table limit on Starter. Upgrade to add more QR codes.`
+      );
+      return;
+    }
+    setTableLimitMsg('');
     setNewTableLabel('');
+  };
+
+  const applyParsedMenu = (items: ParsedMenuItem[]) => {
+    setParsedItems(items);
+    setImportError(
+      items.length === 0
+        ? 'No priced dishes were found. Try pasting the menu text below, or add dishes manually.'
+        : ''
+    );
+  };
+
+  const handleImportPdf = async (file: File | undefined) => {
+    if (!file) return;
+    setImportError('');
+    setImportBusy(true);
+    setImportFileName(file.name);
+    try {
+      const { extractText } = await import('unpdf');
+      const result = await extractText(file, { mergePages: true });
+      const text = Array.isArray(result.text) ? result.text.join('\n') : result.text;
+      applyParsedMenu(parseMenuText(text));
+    } catch {
+      setImportError(
+        'This PDF could not be read automatically (it may be scanned as an image). Paste the menu text below instead.'
+      );
+      setParsedItems([]);
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
+  const handleParsePaste = () => {
+    setImportError('');
+    setImportFileName('');
+    if (!pasteText.trim()) {
+      setImportError('Paste a menu first — one dish and price per line works best.');
+      return;
+    }
+    applyParsedMenu(parseMenuText(pasteText));
+  };
+
+  const handleConfirmImport = () => {
+    if (parsedItems.length === 0) return;
+    onImportMenuItems(
+      restaurant.id,
+      parsedItems.map((item) => ({
+        name: item.name,
+        description: 'Imported from your menu — edit to add a description.',
+        price: item.price,
+        category: item.category || 'Imported Menu',
+        dietary: [],
+        prepMinutes: 10,
+        available: true,
+      }))
+    );
+    setShowImportModal(false);
+    setParsedItems([]);
+    setPasteText('');
+    setImportFileName('');
+    setImportError('');
+  };
+
+  const handleVerifyUpi = async () => {
+    const value = upiId.trim();
+    if (!value) {
+      setUpiVerification({ verified: false, message: 'Enter a UPI ID first.' });
+      return;
+    }
+    setUpiVerifyBusy(true);
+    try {
+      const resp = await fetch('/api/payments/upi-id-verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ upiId: value }),
+      });
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        verified?: boolean;
+        formatValid?: boolean;
+        message?: string;
+        error?: string;
+      };
+      if (!resp.ok || !data.ok) {
+        setUpiVerification({
+          verified: false,
+          message: data.error || 'Could not verify this UPI ID.',
+        });
+        return;
+      }
+      setUpiVerification({
+        verified: Boolean(data.verified),
+        message:
+          data.message ||
+          (data.verified
+            ? 'UPI ID verified successfully.'
+            : data.formatValid
+            ? 'UPI ID format is valid. Live bank verification needs platform Razorpay keys.'
+            : 'UPI ID format is not valid.'),
+      });
+    } catch {
+      setUpiVerification({
+        verified: false,
+        message: 'Network error while verifying the UPI ID.',
+      });
+    } finally {
+      setUpiVerifyBusy(false);
+    }
   };
 
   const handlePrintAllTableQrs = async () => {
@@ -351,7 +512,7 @@ export function RestaurantDashboard({
       rzpKeySecret.trim() || restaurant.paymentConfig.hasRazorpaySecret
     );
     onUpdatePaymentConfig(restaurant.id, {
-      upiEnabled,
+      upiEnabled: upiId.trim() ? true : upiEnabled,
       upiId: upiId.trim(),
       merchantName: merchantName.trim() || restaurant.name,
       paytmMid: paytmMid.trim(),
@@ -359,6 +520,10 @@ export function RestaurantDashboard({
       razorpayKeyId: rzpKeyId.trim(),
       razorpayKeySecret: rzpKeySecret.trim(),
       hasRazorpaySecret: hasSecret,
+      upiVerified: upiVerification.verified,
+      upiVerifiedAt: upiVerification.verified
+        ? restaurant.paymentConfig.upiVerifiedAt || new Date().toISOString()
+        : undefined,
       cashEnabled,
     });
     setGatewaySavedMsg('Payment gateway settings saved! Diners will immediately see your updated options at checkout.');
@@ -384,6 +549,88 @@ export function RestaurantDashboard({
             This restaurant is currently marked <strong>Suspended</strong> by the Platform Admin.
           </span>
         </div>
+      )}
+
+      {showSetupGuide && (
+        <section className="rounded-2xl border border-[#FECACA] bg-gradient-to-br from-[#FFF7F7] to-white p-5 shadow-sm">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <span className="p-2 rounded-xl bg-white border border-[#FECACA] text-[#DC2626]">
+                <Sparkles className="w-5 h-5" aria-hidden="true" />
+              </span>
+              <div>
+                <h2 className="text-lg font-bold text-[#18181B]">Finish your setup</h2>
+                <p className="text-sm text-[#52525B]">
+                  Your workspace is live. Complete these steps whenever you&apos;re ready — you can change everything later.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSetupDismissed(true)}
+              aria-label="Dismiss setup checklist"
+              className="p-1.5 rounded-lg text-[#71717A] hover:bg-white hover:text-[#18181B]"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {[
+              {
+                label: 'Review your menu',
+                detail: `${restaurant.menu.length} dishes preloaded`,
+                done: restaurant.menu.length > 0,
+                tab: 'menu' as DashboardTab,
+              },
+              {
+                label: 'Add your UPI ID',
+                detail: 'Zero-commission direct payments',
+                done: Boolean(
+                  restaurant.paymentConfig.upiEnabled && restaurant.paymentConfig.upiId.trim()
+                ),
+                tab: 'gateways' as DashboardTab,
+              },
+              {
+                label: 'Connect a gateway',
+                detail: 'Cards & netbanking via Razorpay',
+                done: Boolean(
+                  restaurant.paymentConfig.razorpayEnabled &&
+                    (restaurant.paymentConfig.razorpayKeyId ||
+                      restaurant.paymentConfig.hasRazorpaySecret)
+                ),
+                tab: 'gateways' as DashboardTab,
+              },
+              {
+                label: 'Add a custom domain',
+                detail: 'Optional — available on Custom Domain Pro',
+                done: restaurant.customDomain.status !== 'none',
+                tab: 'domain' as DashboardTab,
+              },
+            ].map((step) => (
+              <button
+                key={step.label}
+                type="button"
+                onClick={() => setActiveTab(step.tab)}
+                className={`text-left rounded-xl border p-3 transition-colors ${
+                  step.done
+                    ? 'border-emerald-200 bg-emerald-50/60 hover:bg-emerald-50'
+                    : 'border-[#F3D8D8] bg-white hover:bg-[#FEF2F2]'
+                }`}
+              >
+                <div className="flex items-center gap-1.5">
+                  {step.done ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-700" aria-hidden="true" />
+                  ) : (
+                    <span className="h-4 w-4 rounded-full border-2 border-[#D4D4D8]" aria-hidden="true" />
+                  )}
+                  <span className="text-xs font-bold text-[#18181B]">{step.label}</span>
+                </div>
+                <div className="text-[11px] text-[#52525B] mt-1">{step.detail}</div>
+              </button>
+            ))}
+          </div>
+        </section>
       )}
 
       {/* Owner Header */}
@@ -420,14 +667,16 @@ export function RestaurantDashboard({
               <ExternalLink className="w-4 h-4" aria-hidden="true" />
               View Live Storefront
             </button>
-            <button
-              type="button"
-              onClick={onLogout}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[#F3D8D8] bg-white hover:bg-[#FEF2F2] text-xs sm:text-sm font-semibold text-[#52525B] hover:text-[#18181B] transition-colors"
-            >
-              <LogOut className="w-4 h-4" aria-hidden="true" />
-              Log Out
-            </button>
+            {!restaurant.isDemo && (
+              <button
+                type="button"
+                onClick={onLogout}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[#F3D8D8] bg-white hover:bg-[#FEF2F2] text-xs sm:text-sm font-semibold text-[#52525B] hover:text-[#18181B] transition-colors"
+              >
+                <LogOut className="w-4 h-4" aria-hidden="true" />
+                Log Out
+              </button>
+            )}
           </div>
         </div>
 
@@ -632,7 +881,8 @@ export function RestaurantDashboard({
                   value={newTableLabel}
                   onChange={(e) => setNewTableLabel(e.target.value)}
                   placeholder={`Table ${restaurant.tables.length + 1}`}
-                  className="mt-1 w-full px-3 py-2.5 rounded-xl border border-[#F3D8D8] bg-[#FFFDFB] text-sm"
+                  disabled={atTableLimit}
+                  className="mt-1 w-full px-3 py-2.5 rounded-xl border border-[#F3D8D8] bg-[#FFFDFB] text-sm disabled:opacity-50"
                 />
               </div>
               <div>
@@ -645,7 +895,8 @@ export function RestaurantDashboard({
                   value={newTableZone}
                   onChange={(e) => setNewTableZone(e.target.value)}
                   placeholder="Patio / Indoor"
-                  className="mt-1 w-full px-3 py-2.5 rounded-xl border border-[#F3D8D8] bg-[#FFFDFB] text-sm"
+                  disabled={atTableLimit}
+                  className="mt-1 w-full px-3 py-2.5 rounded-xl border border-[#F3D8D8] bg-[#FFFDFB] text-sm disabled:opacity-50"
                 />
               </div>
               <div className="flex gap-2">
@@ -661,15 +912,17 @@ export function RestaurantDashboard({
                     max={24}
                     value={newTableSeats}
                     onChange={(e) => setNewTableSeats(e.target.value)}
-                    className="mt-1 w-full px-3 py-2.5 rounded-xl border border-[#F3D8D8] bg-[#FFFDFB] text-sm"
+                    disabled={atTableLimit}
+                    className="mt-1 w-full px-3 py-2.5 rounded-xl border border-[#F3D8D8] bg-[#FFFDFB] text-sm disabled:opacity-50"
                   />
                 </div>
                 <button
                   type="submit"
-                  className="self-end flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#18181B] hover:bg-zinc-800 text-white text-sm font-semibold"
+                  disabled={atTableLimit}
+                  className="self-end flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#18181B] hover:bg-zinc-800 text-white text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Plus className="w-4 h-4" aria-hidden="true" />
-                  Add
+                  {atTableLimit ? 'Limit' : 'Add'}
                 </button>
               </div>
             </form>
@@ -685,6 +938,29 @@ export function RestaurantDashboard({
               </button>
             </div>
           </div>
+
+          {(tableLimitMsg || atTableLimit) && (
+            <div
+              role="status"
+              className={`rounded-xl border p-3.5 text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                tableLimitMsg
+                  ? 'bg-amber-50 border-amber-200 text-amber-900'
+                  : 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
+              }`}
+            >
+              <span>
+                {tableLimitMsg ||
+                  `Starter includes ${tableLimit} table QR codes. You've used all ${tableLimit}.`}
+              </span>
+              <button
+                type="button"
+                onClick={() => onUpdateSettings(restaurant.id, { plan: 'pro' })}
+                className="shrink-0 px-3 py-1.5 rounded-lg bg-[#18181B] hover:bg-zinc-800 text-white text-xs font-semibold"
+              >
+                Upgrade to Pro Growth
+              </button>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
             {restaurant.tables.map((table) => {
@@ -728,14 +1004,34 @@ export function RestaurantDashboard({
                 Add dishes, adjust pricing, or toggle availability. Changes sync immediately to every table QR menu.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={openCreateDish}
-              className="shrink-0 whitespace-nowrap inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-sm font-semibold transition-colors shadow-sm"
-            >
-              <Plus className="w-4 h-4" aria-hidden="true" />
-              Add Menu Item
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowImportModal(true);
+                  setImportError('');
+                }}
+                className="whitespace-nowrap inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-[#F3D8D8] bg-white hover:bg-[#FEF2F2] text-[#18181B] text-sm font-semibold transition-colors"
+              >
+                <FileUp className="w-4 h-4 text-[#DC2626]" aria-hidden="true" />
+                Import PDF menu
+              </button>
+              <button
+                type="button"
+                onClick={openCreateDish}
+                className="whitespace-nowrap inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-sm font-semibold transition-colors shadow-sm"
+              >
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                Add Menu Item
+              </button>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[#F3D8D8] bg-white p-3.5 flex items-center gap-2.5 text-xs text-[#52525B]">
+            <FileText className="w-4 h-4 text-[#DC2626] shrink-0" aria-hidden="true" />
+            <span>
+              <strong className="text-[#18181B]">Already have a menu?</strong> Upload an existing PDF and go live in under 60 seconds — review the parsed dishes before importing.
+            </span>
           </div>
 
           {groupedMenu.length === 0 ? (
@@ -743,16 +1039,26 @@ export function RestaurantDashboard({
               <UtensilsCrossed className="w-10 h-10 mx-auto text-[#DC2626]" aria-hidden="true" />
               <h3 className="text-lg font-bold text-[#18181B]">No menu items yet</h3>
               <p className="text-sm text-[#52525B] max-w-md mx-auto">
-                Start adding starters, mains, drinks, and desserts for {restaurant.name}.
+                Upload your PDF menu or add starters, mains, drinks and desserts for {restaurant.name}.
               </p>
-              <button
-                type="button"
-                onClick={openCreateDish}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-sm font-semibold"
-              >
-                <Plus className="w-4 h-4" aria-hidden="true" />
-                Add First Dish
-              </button>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowImportModal(true)}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#18181B] hover:bg-zinc-800 text-white text-sm font-semibold"
+                >
+                  <FileUp className="w-4 h-4" aria-hidden="true" />
+                  Import PDF Menu
+                </button>
+                <button
+                  type="button"
+                  onClick={openCreateDish}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-sm font-semibold"
+                >
+                  <Plus className="w-4 h-4" aria-hidden="true" />
+                  Add First Dish
+                </button>
+              </div>
             </div>
           ) : (
             <div className="space-y-6">
@@ -1243,10 +1549,43 @@ export function RestaurantDashboard({
                   id="gw-upi-id"
                   type="text"
                   value={upiId}
-                  onChange={(e) => setUpiId(e.target.value)}
+                  onChange={(e) => {
+                    setUpiId(e.target.value);
+                    setUpiVerification({ verified: false, message: '' });
+                  }}
                   placeholder="e.g. yourrestaurant@okaxis or 9876543210@ybl"
                   className="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#F3D8D8] text-sm font-mono"
                 />
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleVerifyUpi}
+                    disabled={upiVerifyBusy || !upiId.trim()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-semibold hover:bg-emerald-100 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                    {upiVerifyBusy ? 'Verifying...' : 'Verify UPI ID'}
+                  </button>
+                  {upiVerification.verified && (
+                    <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold">
+                      <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+                      Verified
+                    </span>
+                  )}
+                  {upiVerification.message && (
+                    <span
+                      className={`text-[11px] ${
+                        upiVerification.verified ? 'text-emerald-800' : 'text-amber-800'
+                      }`}
+                    >
+                      {upiVerification.message}
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1 text-[11px] text-[#52525B]">
+                  We check the VPA format and, when platform Razorpay keys are
+                  configured, validate the UPI ID with the bank network.
+                </p>
               </div>
 
               <div>
@@ -1419,7 +1758,20 @@ export function RestaurantDashboard({
                   <button
                     key={tier}
                     type="button"
-                    onClick={() => onUpdateSettings(restaurant.id, { plan: tier })}
+                    onClick={() => {
+                      if (
+                        tier === 'starter' &&
+                        restaurant.tables.length > 5 &&
+                        !window.confirm(
+                          `Starter includes 5 table QR codes. Switching will keep the first 5 tables and remove ${
+                            restaurant.tables.length - 5
+                          } more. Continue?`
+                        )
+                      ) {
+                        return;
+                      }
+                      onUpdateSettings(restaurant.id, { plan: tier });
+                    }}
                     className={`p-2.5 rounded-xl border text-left text-xs ${
                       restaurant.plan === tier
                         ? 'bg-[#18181B] text-white border-[#18181B]'
@@ -1695,6 +2047,165 @@ export function RestaurantDashboard({
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* MODAL: PDF / PASTED MENU IMPORT */}
+      <Modal
+        open={showImportModal}
+        onClose={() => {
+          setShowImportModal(false);
+          setImportError('');
+        }}
+        title="Import your existing menu"
+        subtitle="Upload an existing menu and go live in under 60 seconds."
+      >
+        <div className="space-y-4">
+          <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] p-3.5 flex items-start gap-2.5 text-xs text-[#7F1D1D]">
+            <Sparkles className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>
+              We read the text and prices from your PDF, then show an editable
+              preview. Works best with text-based PDFs; scanned images can be
+              pasted below.
+            </span>
+          </div>
+
+          <label className="block rounded-2xl border-2 border-dashed border-[#FECACA] bg-[#FFFDFB] hover:bg-[#FEF2F2]/60 p-5 text-center cursor-pointer transition-colors">
+            <Upload className="w-6 h-6 mx-auto text-[#DC2626]" aria-hidden="true" />
+            <span className="block text-sm font-bold text-[#18181B] mt-2">
+              {importBusy ? 'Reading your PDF...' : 'Choose a PDF menu'}
+            </span>
+            <span className="block text-[11px] text-[#52525B] mt-0.5">
+              {importFileName || 'PDF up to 10 MB — one dish and price per line works best'}
+            </span>
+            <input
+              type="file"
+              accept="application/pdf,.pdf"
+              disabled={importBusy}
+              onChange={(e) => {
+                void handleImportPdf(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+              className="sr-only"
+            />
+          </label>
+
+          <div className="relative">
+            <div className="absolute inset-0 flex items-center" aria-hidden="true">
+              <div className="w-full border-t border-[#F3D8D8]" />
+            </div>
+            <div className="relative flex justify-center">
+              <span className="bg-white px-2 text-[10px] font-bold uppercase tracking-wider text-[#A1A1AA]">
+                or paste menu text
+              </span>
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="menu-paste" className="block text-xs font-bold text-[#18181B]">
+              Paste your menu
+            </label>
+            <textarea
+              id="menu-paste"
+              rows={4}
+              value={pasteText}
+              onChange={(e) => setPasteText(e.target.value)}
+              placeholder={'STARTERS\nPaneer Tikka 320\nChicken Seekh Kebab 380\n\nMAINS\nDal Makhani 340'}
+              className="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#F3D8D8] text-sm font-mono"
+            />
+            <div className="mt-2 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleParsePaste}
+                disabled={!pasteText.trim()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#18181B] hover:bg-zinc-800 text-white text-xs font-semibold disabled:opacity-50"
+              >
+                <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                Parse pasted menu
+              </button>
+              {parsedItems.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setParsedItems([]);
+                    setImportError('');
+                  }}
+                  className="text-xs font-semibold text-[#52525B] hover:text-[#18181B]"
+                >
+                  Clear preview
+                </button>
+              )}
+            </div>
+          </div>
+
+          {importError && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+              {importError}
+            </div>
+          )}
+
+          {parsedItems.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-[#18181B]">
+                  Preview — {parsedItems.length} dish{parsedItems.length === 1 ? '' : 'es'}
+                </h3>
+                <span className="text-[11px] text-[#52525B]">Remove any incorrect rows</span>
+              </div>
+              <div className="max-h-56 overflow-y-auto rounded-xl border border-[#F3D8D8] divide-y divide-[#F3D8D8]/70">
+                {parsedItems.map((item, index) => (
+                  <div
+                    key={`${item.name}-${item.price}-${index}`}
+                    className="flex items-center justify-between gap-3 px-3 py-2 bg-white"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-[#18181B] truncate">
+                        {item.name}
+                      </div>
+                      <div className="text-[10px] text-[#71717A]">{item.category}</div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-xs font-bold text-[#18181B]">
+                        {formatMoney(item.price, restaurant.currency)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setParsedItems((prev) => prev.filter((_, i) => i !== index))
+                        }
+                        aria-label={`Remove ${item.name}`}
+                        className="p-1 rounded text-[#A1A1AA] hover:text-[#DC2626] hover:bg-[#FEF2F2]"
+                      >
+                        <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="pt-2 flex flex-col sm:flex-row sm:justify-end gap-2 border-t border-[#F3D8D8]">
+            <button
+              type="button"
+              onClick={() => {
+                setShowImportModal(false);
+                setImportError('');
+              }}
+              className="px-4 py-2.5 rounded-xl border border-[#F3D8D8] text-sm font-semibold text-[#52525B] hover:bg-[#FFFDFB]"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleConfirmImport}
+              disabled={parsedItems.length === 0}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-sm font-semibold shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <FileUp className="w-4 h-4" aria-hidden="true" />
+              Import {parsedItems.length || ''} item{parsedItems.length === 1 ? '' : 's'} to menu
+            </button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

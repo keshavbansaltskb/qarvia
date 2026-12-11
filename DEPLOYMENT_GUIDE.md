@@ -67,6 +67,7 @@ git push -u origin main
    - `RESEND_API_KEY` *(or `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`)*
    - `MAIL_FROM` (e.g. `Qarvia <noreply@keshavbansal.in>`)
    - `VITE_PLATFORM_DOMAIN` = `resturant.keshavbansal.in`
+   - `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` *(optional platform fallback so diners can pay by card before an owner connects their own Razorpay keys)*
 4. Click **Deploy**.
 
 ---
@@ -110,10 +111,17 @@ The admin panel is a dedicated, sidebar-based console. It detects the admin host
 
 ## 7. Testing Checklist on Live Domain
 
-1. **Restaurant Sign Up + Email OTP**: Visit `https://resturant.keshavbansal.in/signup`, register a restaurant, verify the 6-digit email OTP from your inbox, and land on `/dashboard/<slug>`.
-2. **Payment Gateways (Self-Serve per Restaurant)**:
+1. **Short Signup + Email OTP**: Visit `https://resturant.keshavbansal.in/signup`, enter your name, email, password, restaurant name, pick a business type and plan, then verify the 6-digit email OTP. No slug, UPI ID or domain is requested up front — the slug is generated automatically and you land on `/dashboard/<slug>` with a matching sample menu.
+2. **Menu Import & Live Updates**:
+   - Open **Menu** and click **Import PDF menu**, or paste text if the PDF is image-only.
+   - Review the parsed dishes in the preview, remove incorrect rows, and import.
+   - Edit a price or toggle an item sold out — every table QR reflects the change immediately.
+3. **Payment Gateways (Self-Serve per Restaurant)**:
    - Open **Payment Gateways** in the restaurant dashboard.
-   - Add your **Merchant UPI ID** (0% fee dynamic QR + 12-digit UTR verification, optionally with Paytm Business MID) and/or your **Razorpay Key ID & Secret** (test mode `rzp_test_...`).
-3. **Table QR Scan -> Order -> Waiter Call -> Payment**:
+   - Add your **Merchant UPI ID** and click **Verify UPI ID** (bank-level validation runs when platform Razorpay keys are configured; the VPA format is always checked).
+   - Optionally add your own **Razorpay Key ID & Secret** (test mode `rzp_test_...`). If platform `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` are set in Vercel, card payments are available even before per-restaurant keys are added.
+4. **Table QR Scan -> Order -> Waiter Call -> Payment**:
    - Open **Tables & QRs**, scan a table QR with your phone, place an order, call the waiter, and pay via UPI (submit UTR -> confirm in **Sales & UTR Verify**) or Razorpay.
-4. **Platform Super Admin**: Visit `https://adminqarvia.keshavbansal.in` (or the footer `Platform Admin` link), sign in with `SUPER_ADMIN_EMAIL` & `SUPER_ADMIN_PASSWORD`, and manage restaurants, GMV sales, payments, waiter calls, and custom domains from the sidebar dashboard.
+   - Starter includes **5 table QR codes**; adding a sixth prompts an upgrade to Pro Growth (₹499/mo).
+5. **Demo Experience**: Click **Live Demo** on the marketing site. A randomized `qarvia-demo` workspace opens with 6 tables, 10 dishes, live orders, a waiter call and a verified payment. Demo data is local-only, excluded from the platform admin, and can be removed with **Exit demo**.
+6. **Platform Super Admin**: Visit `https://adminqarvia.keshavbansal.in` (or the footer `Platform Admin` link), sign in with `SUPER_ADMIN_EMAIL` & `SUPER_ADMIN_PASSWORD`, and manage restaurants, GMV sales, payments, waiter calls, and custom domains from the sidebar dashboard. Demo and legacy sample workspaces never appear there.

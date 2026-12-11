@@ -47,10 +47,22 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
   }
 
+  // Fall back to platform-level credentials so every restaurant can accept
+  // cards immediately after signup. Restaurant-level keys always take priority.
+  if (!keyId || !keySecret) {
+    const platformKeyId = (process.env.RAZORPAY_KEY_ID ?? '').trim();
+    const platformKeySecret = (process.env.RAZORPAY_KEY_SECRET ?? '').trim();
+    if (platformKeyId && platformKeySecret) {
+      keyId = platformKeyId;
+      keySecret = platformKeySecret;
+    }
+  }
+
   if (!keyId || !keySecret) {
     return res.status(400).json({
       ok: false,
-      error: 'Razorpay Key ID and Key Secret are not configured for this restaurant.',
+      error:
+        'Razorpay is not configured yet. Add your keys in Payment Gateways or ask the platform admin to set platform Razorpay keys.',
     });
   }
 

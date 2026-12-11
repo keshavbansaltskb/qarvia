@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Store, UserPlus } from 'lucide-react';
+import { Play, Sparkles, Store, UserPlus, X } from 'lucide-react';
 import type { AppRoute, PlanTier } from './types';
 import { useRestaurantStore } from './store/useRestaurantStore';
 import { getAdminLoginUrl, isAdminHostname, parseAdminSection } from './utils/admin';
@@ -98,7 +98,7 @@ function routeToPath(next: AppRoute): string {
 export function App() {
   const store = useRestaurantStore();
   const [route, setRoute] = useState<AppRoute>(() => parseLocationRoute());
-  const [signupPlan, setSignupPlan] = useState<PlanTier>('pro');
+  const [signupPlan, setSignupPlan] = useState<PlanTier>('starter');
 
   // Auto-detect if deployed/visited directly on a restaurant's verified custom domain hostname
   const hostnameCustomRestaurant =
@@ -135,6 +135,11 @@ export function App() {
     }
     setRoute(resolved);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleTryDemo = () => {
+    const demo = store.startDemo();
+    navigate({ view: 'dashboard', slug: demo.slug });
   };
 
   const scrollToLandingSection = (sectionId: string) => {
@@ -187,6 +192,13 @@ export function App() {
       ).length
     : 0;
 
+  // Demo workspaces are local-only and must never surface in the platform admin.
+  const adminRestaurants = store.restaurants.filter((r) => !r.isDemo);
+  const adminRestaurantIds = new Set(adminRestaurants.map((r) => r.id));
+  const adminOrders = store.orders.filter((o) => adminRestaurantIds.has(o.restaurantId));
+  const adminCalls = store.waiterCalls.filter((c) => adminRestaurantIds.has(c.restaurantId));
+  const adminPayments = store.payments.filter((p) => adminRestaurantIds.has(p.restaurantId));
+
   return (
     <div className="min-h-screen flex flex-col bg-[#FFFDFB] text-[#18181B]">
       {/* Show SaaS Platform Navbar ONLY on platform pages, NOT on customer QR storefronts or the admin console */}
@@ -230,7 +242,7 @@ export function App() {
               </button>
               <button
                 type="button"
-                onClick={() => scrollToLandingSection('showcase')}
+                onClick={handleTryDemo}
                 className="hover:text-[#18181B] transition-colors"
               >
                 Live Demo
@@ -275,7 +287,7 @@ export function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      setSignupPlan('pro');
+                      setSignupPlan('starter');
                       navigate({ view: 'auth', mode: 'signup' });
                     }}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shadow-sm"
@@ -294,7 +306,6 @@ export function App() {
       <main className="flex-1">
         {route.view === 'home' && !hostnameCustomRestaurant && (
           <MainWebsite
-            restaurants={store.restaurants}
             loggedInRestaurant={loggedInRestaurant}
             onGoSignup={(plan) => {
               if (plan) setSignupPlan(plan);
@@ -310,9 +321,7 @@ export function App() {
               }
               window.location.assign(adminUrl);
             }}
-            onOpenStorefront={(slug, tableId) =>
-              navigate({ view: 'storefront', slug, tableId })
-            }
+            onTryDemo={handleTryDemo}
           />
         )}
 
@@ -321,59 +330,106 @@ export function App() {
             key={route.mode}
             initialMode={route.mode}
             initialPlan={signupPlan}
-            restaurants={store.restaurants}
             onRegister={store.registerRestaurant}
             onLogin={store.loginOwner}
-            onQuickDemoLogin={(r) => store.loginOwnerQuick(r.id)}
+            onTryDemo={handleTryDemo}
             onSuccessNavigate={(r) =>
               navigate({ view: 'dashboard', slug: r.slug })
             }
           />
         )}
 
-        {route.view === 'dashboard' &&
-          (dashboardRestaurant ? (
-            <RestaurantDashboard
-              key={dashboardRestaurant.id}
-              restaurant={dashboardRestaurant}
-              orders={store.orders}
-              waiterCalls={store.waiterCalls}
-              payments={store.payments}
-              onLogout={() => {
-                store.logoutOwner();
-                navigate({ view: 'auth', mode: 'login' });
-              }}
-              onUpdateSettings={store.updateRestaurantSettings}
-              onUpdatePaymentConfig={store.updatePaymentConfig}
-              onVerifyPaymentRecord={store.verifyPaymentRecord}
-              onSetCustomDomain={store.setCustomDomain}
-              onAddMenuItem={store.addMenuItem}
-              onUpdateMenuItem={store.updateMenuItem}
-              onDeleteMenuItem={store.deleteMenuItem}
-              onAddTable={store.addTable}
-              onDeleteTable={store.deleteTable}
-              onAdvanceOrderStatus={store.advanceOrderStatus}
-              onUpdateWaiterCallStatus={store.updateWaiterCallStatus}
-              onOpenStorefront={(slug, tableId) =>
-                navigate({ view: 'storefront', slug, tableId })
-              }
-              onPreviewCustomDomain={(domain, tableId) =>
-                navigate({ view: 'storefront', customDomain: domain, tableId })
-              }
-            />
-          ) : (
-            <AuthPortal
-              initialMode="login"
-              initialPlan={signupPlan}
-              restaurants={store.restaurants}
-              onRegister={store.registerRestaurant}
-              onLogin={store.loginOwner}
-              onQuickDemoLogin={(r) => store.loginOwnerQuick(r.id)}
-              onSuccessNavigate={(r) =>
-                navigate({ view: 'dashboard', slug: r.slug })
-              }
-            />
-          ))}
+        {route.view === 'dashboard' && (
+          <>
+            {dashboardRestaurant?.isDemo && (
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-5">
+                <div className="rounded-2xl bg-[#18181B] text-white px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg">
+                  <div className="flex items-start sm:items-center gap-2.5">
+                    <span className="p-1.5 rounded-lg bg-white/10 text-amber-300">
+                      <Sparkles className="w-4 h-4" aria-hidden="true" />
+                    </span>
+                    <div>
+                      <div className="text-sm font-bold">Interactive demo workspace</div>
+                      <p className="text-[11px] text-zinc-400">
+                        Randomized data, saved only in this browser. Nothing here touches your live restaurant.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigate({
+                          view: 'storefront',
+                          slug: dashboardRestaurant.slug,
+                          tableId: dashboardRestaurant.tables[0]?.id,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold"
+                    >
+                      <Play className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+                      Open guest menu
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        store.removeDemo();
+                        navigate({ view: 'home' });
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white text-[#18181B] hover:bg-zinc-100 text-xs font-semibold"
+                    >
+                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      Exit demo
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {dashboardRestaurant ? (
+              <RestaurantDashboard
+                key={dashboardRestaurant.id}
+                restaurant={dashboardRestaurant}
+                orders={store.orders}
+                waiterCalls={store.waiterCalls}
+                payments={store.payments}
+                onLogout={() => {
+                  store.logoutOwner();
+                  navigate({ view: 'auth', mode: 'login' });
+                }}
+                onUpdateSettings={store.updateRestaurantSettings}
+                onUpdatePaymentConfig={store.updatePaymentConfig}
+                onVerifyPaymentRecord={store.verifyPaymentRecord}
+                onSetCustomDomain={store.setCustomDomain}
+                onAddMenuItem={store.addMenuItem}
+                onImportMenuItems={store.importMenuItems}
+                onUpdateMenuItem={store.updateMenuItem}
+                onDeleteMenuItem={store.deleteMenuItem}
+                onAddTable={store.addTable}
+                onDeleteTable={store.deleteTable}
+                onAdvanceOrderStatus={store.advanceOrderStatus}
+                onUpdateWaiterCallStatus={store.updateWaiterCallStatus}
+                onOpenStorefront={(slug, tableId) =>
+                  navigate({ view: 'storefront', slug, tableId })
+                }
+                onPreviewCustomDomain={(domain, tableId) =>
+                  navigate({ view: 'storefront', customDomain: domain, tableId })
+                }
+              />
+            ) : (
+              <AuthPortal
+                initialMode="login"
+                initialPlan={signupPlan}
+                onRegister={store.registerRestaurant}
+                onLogin={store.loginOwner}
+                onTryDemo={handleTryDemo}
+                onSuccessNavigate={(r) =>
+                  navigate({ view: 'dashboard', slug: r.slug })
+                }
+              />
+            )}
+          </>
+        )}
 
         {(route.view === 'storefront' || hostnameCustomRestaurant) &&
           (storefrontRestaurant ? (
@@ -455,10 +511,10 @@ export function App() {
               navigate({ view: 'super-admin', section })
             }
             cloudDatabaseConnected={store.cloudDatabaseConnected}
-            restaurants={store.restaurants}
-            orders={store.orders}
-            waiterCalls={store.waiterCalls}
-            payments={store.payments}
+            restaurants={adminRestaurants}
+            orders={adminOrders}
+            waiterCalls={adminCalls}
+            payments={adminPayments}
             onSetAdminToken={store.setSuperAdminToken}
             onUpdateDomainStatus={store.updateDomainStatus}
             onSetRestaurantStatus={store.setRestaurantStatus}
@@ -470,7 +526,6 @@ export function App() {
             onPreviewCustomDomain={(domain) =>
               navigate({ view: 'storefront', customDomain: domain })
             }
-            onResetDemo={store.resetDemoData}
             onVerifyPaymentRecord={store.verifyPaymentRecord}
             onUpdateWaiterCallStatus={store.updateWaiterCallStatus}
           />

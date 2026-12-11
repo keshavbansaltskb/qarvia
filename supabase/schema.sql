@@ -10,6 +10,7 @@ create table if not exists restaurants (
   email_verified boolean not null default false,
   plan text not null default 'starter',
   status text not null default 'active',
+  business_type text not null default 'restaurant',
   name text not null,
   cuisine_type text not null,
   tagline text not null default '',
@@ -68,6 +69,15 @@ create table if not exists payments (
   last4 text,
   paid_at timestamptz not null default now()
 );
+
+-- Safe migration for databases created before business types were added.
+alter table restaurants add column if not exists business_type text not null default 'restaurant';
+
+-- Clean up sample workspaces from early demo builds and local-only demo rows.
+delete from payments where restaurant_id in ('bella-notte', 'kuro-ramen', 'saffron-courtyard', 'solis-cafe', 'qarvia-demo');
+delete from waiter_calls where restaurant_id in ('bella-notte', 'kuro-ramen', 'saffron-courtyard', 'solis-cafe', 'qarvia-demo');
+delete from table_orders where restaurant_id in ('bella-notte', 'kuro-ramen', 'saffron-courtyard', 'solis-cafe', 'qarvia-demo');
+delete from restaurants where id in ('bella-notte', 'kuro-ramen', 'saffron-courtyard', 'solis-cafe', 'qarvia-demo');
 
 create index if not exists idx_restaurants_slug on restaurants(slug);
 create index if not exists idx_orders_rest_table on table_orders(restaurant_id, table_id);

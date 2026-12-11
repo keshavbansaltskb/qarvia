@@ -43,7 +43,7 @@ import type {
   WaiterCall,
   WaiterCallStatus,
 } from '../../types';
-import { PLAN_PRICING } from '../../data/seed';
+import { PLAN_PRICING } from '../../data/plans';
 import { formatMoney, formatRelativeTime } from '../../utils/qr';
 import { ADMIN_HOSTNAME } from '../../utils/admin';
 import { BrandLogo } from '../BrandLogo';
@@ -63,7 +63,6 @@ interface AdminDashboardProps {
   onInspectRestaurant: (restaurant: Restaurant) => void;
   onOpenStorefront: (slug: string) => void;
   onPreviewCustomDomain: (domain: string) => void;
-  onResetDemo: () => void;
   onVerifyPaymentRecord: (paymentId: string, status: 'verified' | 'rejected') => void;
   onUpdateWaiterCallStatus: (callId: string, status: WaiterCallStatus) => void;
 }
@@ -226,7 +225,6 @@ export function AdminDashboard({
   onInspectRestaurant,
   onOpenStorefront,
   onPreviewCustomDomain,
-  onResetDemo,
   onVerifyPaymentRecord,
   onUpdateWaiterCallStatus,
 }: AdminDashboardProps) {
@@ -560,7 +558,6 @@ export function AdminDashboard({
               cloudDatabaseConnected={cloudDatabaseConnected}
               copiedAdminUrl={copiedAdminUrl}
               onCopyAdminUrl={copyAdminUrl}
-              onResetDemo={onResetDemo}
               onSignOut={onSignOut}
             />
           )}
@@ -1991,18 +1988,14 @@ function SettingsView({
   cloudDatabaseConnected,
   copiedAdminUrl,
   onCopyAdminUrl,
-  onResetDemo,
   onSignOut,
 }: {
   adminEmail: string;
   cloudDatabaseConnected: boolean;
   copiedAdminUrl: boolean;
   onCopyAdminUrl: () => void;
-  onResetDemo: () => void;
   onSignOut: () => void;
 }) {
-  const [confirmReset, setConfirmReset] = useState(false);
-
   return (
     <div className="space-y-6">
       <div>
@@ -2122,49 +2115,6 @@ function SettingsView({
         </div>
       </section>
 
-      <section className="rounded-2xl border border-red-200 bg-white p-5 shadow-sm">
-        <h3 className="flex items-center gap-2 text-sm font-bold text-red-800">
-          <AlertTriangle className="h-4 w-4" aria-hidden="true" />
-          Danger zone
-        </h3>
-        <p className="mt-2 max-w-2xl text-xs leading-relaxed text-zinc-500">
-          Reset demo data restores the sample restaurants, orders, waiter calls and payments.
-          This is intended for demo environments and will replace current local platform data.
-        </p>
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          {confirmReset ? (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  onResetDemo();
-                  setConfirmReset(false);
-                }}
-                className="inline-flex items-center gap-2 rounded-xl bg-red-700 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-red-800"
-              >
-                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                Yes, reset demo data
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmReset(false)}
-                className="rounded-xl border border-zinc-200 px-3.5 py-2 text-xs font-semibold text-zinc-600 transition hover:bg-zinc-50"
-              >
-                Cancel
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setConfirmReset(true)}
-              className="inline-flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-800 transition hover:bg-red-100"
-            >
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-              Reset demo data
-            </button>
-          )}
-        </div>
-      </section>
     </div>
   );
 }

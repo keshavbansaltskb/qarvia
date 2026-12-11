@@ -33,6 +33,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         emailVerified: Boolean(row.email_verified),
         plan: row.plan,
         status: row.status,
+        businessType: row.business_type ?? 'restaurant',
+        isDemo: false,
         createdAt: row.created_at,
         customDomain: row.custom_domain,
         paymentConfig: {
@@ -152,6 +154,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           email_verified: Boolean(r.emailVerified),
           plan: r.plan,
           status: r.status,
+          business_type: (r.businessType as string) || 'restaurant',
           name: r.name,
           cuisine_type: r.cuisineType,
           tagline: r.tagline,
@@ -234,85 +237,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             .from('table_orders')
             .update({ paid: true, payment_id: p.id })
             .in('id', orderIds);
-        }
-      } else if (action === 'seed_demo') {
-        const s = payload as {
-          restaurants?: Array<Record<string, unknown>>;
-          orders?: Array<Record<string, unknown>>;
-          waiterCalls?: Array<Record<string, unknown>>;
-          payments?: Array<Record<string, unknown>>;
-        };
-        for (const r of s.restaurants ?? []) {
-          await sb.from('restaurants').upsert({
-            id: r.id,
-            slug: r.slug,
-            owner_name: r.ownerName,
-            owner_email: r.ownerEmail,
-            owner_password_hash: hashPassword(String(r.ownerPassword || 'demo123')),
-            email_verified: Boolean(r.emailVerified),
-            plan: r.plan,
-            status: r.status,
-            name: r.name,
-            cuisine_type: r.cuisineType,
-            tagline: r.tagline,
-            description: r.description,
-            accent_color: r.accentColor,
-            currency: r.currency,
-            tax_rate: r.taxRate,
-            custom_domain: r.customDomain,
-            payment_config: r.paymentConfig,
-            tables: r.tables,
-            menu: r.menu,
-            created_at: r.createdAt,
-          });
-        }
-        for (const o of s.orders ?? []) {
-          await sb.from('table_orders').upsert({
-            id: o.id,
-            restaurant_id: o.restaurantId,
-            table_id: o.tableId,
-            table_label: o.tableLabel,
-            items: o.items,
-            subtotal: o.subtotal,
-            tax: o.tax,
-            status: o.status,
-            paid: Boolean(o.paid),
-            payment_id: o.paymentId ?? null,
-            kitchen_notes: o.kitchenNotes ?? null,
-            created_at: o.createdAt,
-          });
-        }
-        for (const c of s.waiterCalls ?? []) {
-          await sb.from('waiter_calls').upsert({
-            id: c.id,
-            restaurant_id: c.restaurantId,
-            table_id: c.tableId,
-            table_label: c.tableLabel,
-            reason: c.reason,
-            note: c.note ?? null,
-            status: c.status,
-            created_at: c.createdAt,
-          });
-        }
-        for (const p of s.payments ?? []) {
-          await sb.from('payments').upsert({
-            id: p.id,
-            restaurant_id: p.restaurantId,
-            table_id: p.tableId,
-            table_label: p.tableLabel,
-            order_ids: p.orderIds,
-            subtotal: p.subtotal,
-            tax: p.tax,
-            tip: p.tip,
-            total: p.total,
-            method: p.method,
-            utr: p.utr ?? null,
-            razorpay_payment_id: p.razorpayPaymentId ?? null,
-            razorpay_order_id: p.razorpayOrderId ?? null,
-            verification_status: p.verificationStatus ?? 'verified',
-            last4: p.last4 ?? null,
-            paid_at: p.paidAt,
-          });
         }
       } else if (action === 'update_payment_verification') {
         const { error } = await sb

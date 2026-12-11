@@ -4,6 +4,14 @@ export type PlanTier = 'starter' | 'pro' | 'enterprise';
 export type RestaurantStatus = 'active' | 'suspended';
 export type DomainStatus = 'none' | 'pending_dns' | 'verified' | 'rejected';
 
+export type BusinessType =
+  | 'cafe'
+  | 'restaurant'
+  | 'bar'
+  | 'cloud-kitchen'
+  | 'food-truck'
+  | 'other';
+
 export interface CustomDomainConfig {
   domain: string;
   status: DomainStatus;
@@ -21,6 +29,8 @@ export interface PaymentGatewayConfig {
   razorpayKeyId: string;
   razorpayKeySecret: string;
   hasRazorpaySecret?: boolean;
+  upiVerified?: boolean;
+  upiVerifiedAt?: string;
   cashEnabled: boolean;
 }
 
@@ -52,6 +62,8 @@ export interface Restaurant {
   emailVerified: boolean;
   plan: PlanTier;
   status: RestaurantStatus;
+  businessType: BusinessType;
+  isDemo?: boolean;
   createdAt: string;
   customDomain: CustomDomainConfig;
   paymentConfig: PaymentGatewayConfig;

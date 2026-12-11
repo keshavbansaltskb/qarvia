@@ -41,6 +41,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   if (!keySecret) {
+    keySecret = (process.env.RAZORPAY_KEY_SECRET ?? '').trim();
+  }
+
+  if (!keySecret) {
     return res.status(400).json({ ok: false, error: 'Razorpay Key Secret unavailable.' });
   }
 

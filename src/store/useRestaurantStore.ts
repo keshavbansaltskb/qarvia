@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import type {
+  BusinessType,
   DomainStatus,
   MenuItem,
   OrderLineItem,
@@ -17,12 +18,9 @@ import type {
   WaiterCall,
   WaiterCallStatus,
 } from '../types';
-import {
-  SEED_ORDERS,
-  SEED_PAYMENTS,
-  SEED_RESTAURANTS,
-  SEED_WAITER_CALLS,
-} from '../data/seed';
+import { generateTemplateMenu, getBusinessTypeMeta } from '../data/menuTemplates';
+import { buildDemoExperience, DEMO_RESTAURANT_ID } from '../data/demo';
+import { getTableLimit } from '../data/plans';
 
 interface PersistedState {
   restaurants: Restaurant[];
@@ -35,29 +33,54 @@ const STORAGE_KEY = 'qarvia_saas_v3';
 const SESSION_KEY = 'qarvia_session_v3';
 const CHANNEL_NAME = 'qarvia_saas_sync_v3';
 
+/** Sample accounts from the earlier demo build are purged on load. */
+const LEGACY_DEMO_IDS = new Set([
+  'bella-notte',
+  'kuro-ramen',
+  'saffron-courtyard',
+  'solis-cafe',
+]);
+
+const EMPTY_STATE: PersistedState = {
+  restaurants: [],
+  orders: [],
+  waiterCalls: [],
+  payments: [],
+};
+
+function cleanState(input: PersistedState): PersistedState {
+  const restaurants = (Array.isArray(input.restaurants) ? input.restaurants : []).filter(
+    (r) => r && !LEGACY_DEMO_IDS.has(r.id) && !LEGACY_DEMO_IDS.has(r.slug)
+  );
+  const ids = new Set(restaurants.map((r) => r.id));
+  return {
+    restaurants,
+    orders: (Array.isArray(input.orders) ? input.orders : []).filter((o) =>
+      ids.has(o.restaurantId)
+    ),
+    waiterCalls: (Array.isArray(input.waiterCalls) ? input.waiterCalls : []).filter((c) =>
+      ids.has(c.restaurantId)
+    ),
+    payments: (Array.isArray(input.payments) ? input.payments : []).filter((p) =>
+      ids.has(p.restaurantId)
+    ),
+  };
+}
+
 function getInitialState(): PersistedState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as PersistedState;
-      if (Array.isArray(parsed.restaurants) && parsed.restaurants.length > 0) {
-        return {
-          restaurants: parsed.restaurants,
-          orders: Array.isArray(parsed.orders) ? parsed.orders : [],
-          waiterCalls: Array.isArray(parsed.waiterCalls) ? parsed.waiterCalls : [],
-          payments: Array.isArray(parsed.payments) ? parsed.payments : [],
-        };
+      const cleaned = cleanState(parsed);
+      if (cleaned.restaurants.length > 0) {
+        return cleaned;
       }
     }
   } catch {
-    // Fallback to seed data
+    // Start with an empty workspace
   }
-  return {
-    restaurants: SEED_RESTAURANTS,
-    orders: SEED_ORDERS,
-    waiterCalls: SEED_WAITER_CALLS,
-    payments: SEED_PAYMENTS,
-  };
+  return EMPTY_STATE;
 }
 
 function getInitialSession(): SessionState {
@@ -94,6 +117,10 @@ export function slugify(text: string): string {
 }
 
 async function syncCloudAction(action: string, payload: unknown) {
+  const p = payload as { restaurantId?: string; isDemo?: boolean } | undefined;
+  if (p?.restaurantId === DEMO_RESTAURANT_ID || p?.isDemo) {
+    return;
+  }
   try {
     await fetch('/api/state', {
       method: 'POST',
@@ -158,15 +185,51 @@ export function useRestaurantStore() {
         const data = await res.json();
         if (!active || !data?.configured) return;
         setCloudDatabaseConnected(true);
-        if (Array.isArray(data.restaurants) && data.restaurants.length > 0) {
-          const hydrated: PersistedState = {
+        if (Array.isArray(data.restaurants)) {
+          const hydrated = cleanState({
             restaurants: data.restaurants,
             orders: data.orders ?? [],
             waiterCalls: data.waiterCalls ?? [],
             payments: data.payments ?? [],
-          };
-          setState(hydrated);
-          persistAndBroadcast(hydrated);
+          });
+          // Never wipe a workspace that was just created locally while its
+          // first cloud write is still in flight. Demo workspaces are local-only
+          // and must survive cloud hydration.
+          setState((prev) => {
+            if (prev.restaurants.length === 0) {
+              persistAndBroadcast(hydrated);
+              return hydrated;
+            }
+            const hasLocalOnly = prev.restaurants.some(
+              (r) => !r.isDemo && !hydrated.restaurants.some((h) => h.id === r.id)
+            );
+            if (hydrated.restaurants.length === 0 && hasLocalOnly) return prev;
+
+            const hydratedIds = new Set(hydrated.restaurants.map((r) => r.id));
+            // Keep demo workspaces (local-only by design) and any workspace
+            // whose first cloud write is still in flight.
+            const localOnlyRestaurants = prev.restaurants.filter(
+              (r) => r.isDemo || r.id === DEMO_RESTAURANT_ID || !hydratedIds.has(r.id)
+            );
+            const localOnlyIds = new Set(localOnlyRestaurants.map((r) => r.id));
+            const merged: PersistedState = {
+              restaurants: [...hydrated.restaurants, ...localOnlyRestaurants],
+              orders: [
+                ...hydrated.orders,
+                ...prev.orders.filter((o) => localOnlyIds.has(o.restaurantId)),
+              ],
+              waiterCalls: [
+                ...hydrated.waiterCalls,
+                ...prev.waiterCalls.filter((c) => localOnlyIds.has(c.restaurantId)),
+              ],
+              payments: [
+                ...hydrated.payments,
+                ...prev.payments.filter((p) => localOnlyIds.has(p.restaurantId)),
+              ],
+            };
+            persistAndBroadcast(merged);
+            return merged;
+          });
         }
       } catch {
         // Ignore transient network errors
@@ -229,45 +292,38 @@ export function useRestaurantStore() {
       ownerPassword: string;
       emailVerified: boolean;
       name: string;
-      cuisineType: string;
-      slug?: string;
-      tagline: string;
-      description: string;
-      accentColor: string;
-      currency: string;
-      taxRate: number;
-      tableCount: number;
+      businessType: BusinessType;
       plan: PlanTier;
-      customDomain?: string;
-      upiId?: string;
+      tableCount?: number;
+      tagline?: string;
+      description?: string;
+      accentColor?: string;
+      currency?: string;
+      taxRate?: number;
     }): { ok: true; restaurant: Restaurant } | { ok: false; error: string } => {
       const emailLower = input.ownerEmail.trim().toLowerCase();
       if (state.restaurants.some((r) => r.ownerEmail.toLowerCase() === emailLower)) {
         return { ok: false, error: 'An account with this email already exists. Please log in.' };
       }
 
-      const rawSlug = slugify(input.slug || input.name);
+      const meta = getBusinessTypeMeta(input.businessType);
+      const businessType = input.businessType ?? 'restaurant';
+      const rawSlug = slugify(input.name);
       const uniqueSlug = state.restaurants.some((r) => r.slug === rawSlug)
         ? `${rawSlug}-${Math.random().toString(36).slice(2, 5)}`
         : rawSlug;
 
-      const cleanDomain = (input.customDomain ?? '')
-        .trim()
-        .toLowerCase()
-        .replace(/^https?:\/\//, '')
-        .replace(/\/.*$/, '');
-
       const id = uniqueSlug;
       const nowIso = new Date().toISOString();
-      const tables: TableConfig[] = Array.from(
-        { length: Math.max(1, Math.min(30, input.tableCount)) },
-        (_, i) => ({
-          id: `t${i + 1}`,
-          label: `Table ${i + 1}`,
-          seats: i % 2 === 0 ? 2 : 4,
-          zone: i < 4 ? 'Main Dining' : 'Patio',
-        })
-      );
+      const limit = getTableLimit(input.plan);
+      const requestedTables = input.tableCount ?? (input.plan === 'starter' ? 5 : 8);
+      const tableCount = Math.max(1, Math.min(limit ?? 30, requestedTables));
+      const tables: TableConfig[] = Array.from({ length: tableCount }, (_, i) => ({
+        id: `t${i + 1}`,
+        label: `Table ${i + 1}`,
+        seats: i % 2 === 0 ? 2 : 4,
+        zone: i < 4 ? 'Main Dining' : 'Patio',
+      }));
 
       const newRestaurant: Restaurant = {
         id,
@@ -278,17 +334,19 @@ export function useRestaurantStore() {
         emailVerified: input.emailVerified,
         plan: input.plan,
         status: 'active',
+        businessType,
+        isDemo: false,
         createdAt: nowIso,
         customDomain: {
-          domain: cleanDomain,
-          status: cleanDomain ? 'pending_dns' : 'none',
-          verificationToken: `tt-verify-${Math.random().toString(36).slice(2, 8)}`,
+          domain: '',
+          status: 'none',
+          verificationToken: `qv-verify-${Math.random().toString(36).slice(2, 8)}`,
           sslActive: false,
           updatedAt: nowIso,
         },
         paymentConfig: {
-          upiEnabled: Boolean(input.upiId?.trim()),
-          upiId: (input.upiId ?? '').trim(),
+          upiEnabled: false,
+          upiId: '',
           merchantName: input.name.trim(),
           paytmMid: '',
           razorpayEnabled: false,
@@ -297,16 +355,16 @@ export function useRestaurantStore() {
           cashEnabled: true,
         },
         name: input.name.trim(),
-        cuisineType: input.cuisineType.trim(),
-        tagline: input.tagline.trim() || `${input.cuisineType.trim()} • Fresh daily menu`,
+        cuisineType: meta.cuisineType,
+        tagline: input.tagline?.trim() || meta.tagline,
         description:
-          input.description.trim() ||
-          `Welcome to ${input.name.trim()}. Scan any table QR to browse our menu, order, call a waiter, and pay.`,
-        accentColor: input.accentColor || '#DC2626',
+          input.description?.trim() ||
+          `${input.name.trim()} is now live on Qarvia. Scan any table QR to browse the menu, order, call a waiter and pay — no app required.`,
+        accentColor: input.accentColor || meta.accentColor,
         currency: input.currency || '₹',
-        taxRate: Number.isFinite(input.taxRate) ? input.taxRate : 0.05,
+        taxRate: Number.isFinite(input.taxRate) ? Number(input.taxRate) : 0.05,
         tables,
-        menu: [],
+        menu: generateTemplateMenu(businessType),
       };
 
       updateState((prev) => ({
@@ -386,6 +444,7 @@ export function useRestaurantStore() {
   );
 
   const syncRestaurantRow = useCallback((updated: Restaurant) => {
+    if (updated.isDemo) return;
     void syncCloudAction('upsert_restaurant', updated);
   }, []);
 
@@ -404,7 +463,12 @@ export function useRestaurantStore() {
         restaurants: prev.restaurants.map((r) => {
           if (r.id !== restaurantId) return r;
           const nextSlug = patch.slug ? slugify(patch.slug) : r.slug;
-          const next = { ...r, ...patch, slug: nextSlug };
+          const planLimit = patch.plan ? getTableLimit(patch.plan) : null;
+          const nextTables =
+            planLimit !== null && r.tables.length > planLimit
+              ? r.tables.slice(0, planLimit)
+              : r.tables;
+          const next = { ...r, ...patch, slug: nextSlug, tables: nextTables };
           syncRestaurantRow(next);
           return next;
         }),
@@ -514,6 +578,28 @@ export function useRestaurantStore() {
     [updateState, syncRestaurantRow]
   );
 
+  const importMenuItems = useCallback(
+    (restaurantId: string, items: Omit<MenuItem, 'id'>[]) => {
+      if (items.length === 0) return [];
+      const stamp = Date.now().toString(36);
+      const created: MenuItem[] = items.map((item, index) => ({
+        ...item,
+        id: `imp-${stamp}-${index}-${Math.random().toString(36).slice(2, 5)}`,
+      }));
+      updateState((prev) => ({
+        ...prev,
+        restaurants: prev.restaurants.map((r) => {
+          if (r.id !== restaurantId) return r;
+          const next = { ...r, menu: [...r.menu, ...created] };
+          syncRestaurantRow(next);
+          return next;
+        }),
+      }));
+      return created;
+    },
+    [updateState, syncRestaurantRow]
+  );
+
   const updateMenuItem = useCallback(
     (restaurantId: string, itemId: string, patch: Partial<MenuItem>) => {
       updateState((prev) => ({
@@ -548,7 +634,12 @@ export function useRestaurantStore() {
   );
 
   const addTable = useCallback(
-    (restaurantId: string, table: Omit<TableConfig, 'id'>) => {
+    (restaurantId: string, table: Omit<TableConfig, 'id'>): TableConfig | null => {
+      const current = state.restaurants.find((r) => r.id === restaurantId);
+      const limit = current ? getTableLimit(current.plan) : null;
+      if (current && limit !== null && current.tables.length >= limit) {
+        return null;
+      }
       const id = `t-${Math.random().toString(36).slice(2, 6)}`;
       const created: TableConfig = { ...table, id };
       updateState((prev) => ({
@@ -562,7 +653,7 @@ export function useRestaurantStore() {
       }));
       return created;
     },
-    [updateState, syncRestaurantRow]
+    [state.restaurants, updateState, syncRestaurantRow]
   );
 
   const deleteTable = useCallback(
@@ -627,13 +718,17 @@ export function useRestaurantStore() {
 
   const advanceOrderStatus = useCallback(
     (orderId: string, status: OrderStatus) => {
+      const isDemoOrder =
+        state.orders.find((o) => o.id === orderId)?.restaurantId === DEMO_RESTAURANT_ID;
       updateState((prev) => ({
         ...prev,
         orders: prev.orders.map((o) => (o.id === orderId ? { ...o, status } : o)),
       }));
-      void syncCloudAction('update_order_status', { orderId, status });
+      if (!isDemoOrder) {
+        void syncCloudAction('update_order_status', { orderId, status });
+      }
     },
-    [updateState]
+    [state.orders, updateState]
   );
 
   const callWaiter = useCallback(
@@ -659,7 +754,9 @@ export function useRestaurantStore() {
           waiterCalls: [created, ...prev.waiterCalls],
         };
       });
-      void syncCloudAction('insert_call', created);
+      if (restaurantId !== DEMO_RESTAURANT_ID) {
+        void syncCloudAction('insert_call', created);
+      }
       return created;
     },
     [updateState]
@@ -667,15 +764,19 @@ export function useRestaurantStore() {
 
   const updateWaiterCallStatus = useCallback(
     (callId: string, status: WaiterCallStatus) => {
+      const isDemoCall =
+        state.waiterCalls.find((c) => c.id === callId)?.restaurantId === DEMO_RESTAURANT_ID;
       updateState((prev) => ({
         ...prev,
         waiterCalls: prev.waiterCalls.map((c) =>
           c.id === callId ? { ...c, status } : c
         ),
       }));
-      void syncCloudAction('update_call_status', { callId, status });
+      if (!isDemoCall) {
+        void syncCloudAction('update_call_status', { callId, status });
+      }
     },
-    [updateState]
+    [state.waiterCalls, updateState]
   );
 
   const completeTablePayment = useCallback(
@@ -767,25 +868,63 @@ export function useRestaurantStore() {
               : prev.orders,
         };
       });
-      void syncCloudAction('update_payment_verification', {
-        paymentId,
-        verificationStatus: status,
-        orderIds: targetOrderIds,
-      });
+      if (
+        state.payments.find((p) => p.id === paymentId)?.restaurantId !== DEMO_RESTAURANT_ID
+      ) {
+        void syncCloudAction('update_payment_verification', {
+          paymentId,
+          verificationStatus: status,
+          orderIds: targetOrderIds,
+        });
+      }
     },
-    [updateState]
+    [state.payments, updateState]
   );
 
-  const resetDemoData = useCallback(() => {
-    const fresh: PersistedState = {
-      restaurants: SEED_RESTAURANTS,
-      orders: SEED_ORDERS,
-      waiterCalls: SEED_WAITER_CALLS,
-      payments: SEED_PAYMENTS,
-    };
-    setState(fresh);
-    persistAndBroadcast(fresh);
-    void syncCloudAction('seed_demo', fresh);
+  const startDemo = useCallback((): Restaurant => {
+    const demo = buildDemoExperience();
+    setState((prev) => {
+      const next: PersistedState = {
+        restaurants: [
+          ...prev.restaurants.filter((r) => !r.isDemo && r.id !== DEMO_RESTAURANT_ID),
+          demo.restaurant,
+        ],
+        orders: [
+          ...demo.orders,
+          ...prev.orders.filter(
+            (o) => o.restaurantId !== DEMO_RESTAURANT_ID && !prev.restaurants.some((r) => r.isDemo && r.id === o.restaurantId)
+          ),
+        ],
+        waiterCalls: [
+          ...demo.waiterCalls,
+          ...prev.waiterCalls.filter(
+            (c) => c.restaurantId !== DEMO_RESTAURANT_ID && !prev.restaurants.some((r) => r.isDemo && r.id === c.restaurantId)
+          ),
+        ],
+        payments: [
+          ...demo.payments,
+          ...prev.payments.filter(
+            (p) => p.restaurantId !== DEMO_RESTAURANT_ID && !prev.restaurants.some((r) => r.isDemo && r.id === p.restaurantId)
+          ),
+        ],
+      };
+      persistAndBroadcast(next);
+      return next;
+    });
+    return demo.restaurant;
+  }, [persistAndBroadcast]);
+
+  const removeDemo = useCallback(() => {
+    setState((prev) => {
+      const next: PersistedState = {
+        restaurants: prev.restaurants.filter((r) => !r.isDemo && r.id !== DEMO_RESTAURANT_ID),
+        orders: prev.orders.filter((o) => o.restaurantId !== DEMO_RESTAURANT_ID),
+        waiterCalls: prev.waiterCalls.filter((c) => c.restaurantId !== DEMO_RESTAURANT_ID),
+        payments: prev.payments.filter((p) => p.restaurantId !== DEMO_RESTAURANT_ID),
+      };
+      persistAndBroadcast(next);
+      return next;
+    });
   }, [persistAndBroadcast]);
 
   return {
@@ -803,6 +942,7 @@ export function useRestaurantStore() {
     updateDomainStatus,
     setRestaurantStatus,
     addMenuItem,
+    importMenuItems,
     updateMenuItem,
     deleteMenuItem,
     addTable,
@@ -813,6 +953,7 @@ export function useRestaurantStore() {
     updateWaiterCallStatus,
     completeTablePayment,
     verifyPaymentRecord,
-    resetDemoData,
+    startDemo,
+    removeDemo,
   };
 }

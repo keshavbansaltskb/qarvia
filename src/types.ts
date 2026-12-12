@@ -51,6 +51,8 @@ export interface TableConfig {
   label: string;
   seats: number;
   zone: string;
+  /** Secret printed inside this table's QR code. Required to order or view its tab. */
+  accessToken?: string;
 }
 
 export interface Restaurant {
@@ -149,6 +151,7 @@ export interface PaymentRecord {
 
 export interface SessionState {
   ownerRestaurantId: string | null;
+  ownerToken: string | null;
   superAdminToken: string | null;
 }
 
@@ -186,5 +189,11 @@ export type AppRoute =
   | { view: 'home' }
   | { view: 'auth'; mode: 'signup' | 'login' }
   | { view: 'dashboard'; slug?: string; page?: DashboardPage }
-  | { view: 'storefront'; slug?: string; customDomain?: string; tableId?: string }
+  | {
+      view: 'storefront';
+      slug?: string;
+      customDomain?: string;
+      tableId?: string;
+      tableToken?: string;
+    }
   | { view: 'super-admin'; section?: AdminSection };

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import nodemailer from 'nodemailer';
 import { hashOtp, signToken } from '../_lib/crypto.js';
+import { getSupabaseAdmin } from '../_lib/db.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') {
@@ -16,6 +17,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const cleanEmail = (email ?? '').trim().toLowerCase();
   if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     return res.status(400).json({ ok: false, error: 'Please provide a valid email address.' });
+  }
+
+  const sb = getSupabaseAdmin();
+  if (sb) {
+    const { data: existing, error } = await sb
+      .from('restaurants')
+      .select('id')
+      .eq('owner_email', cleanEmail)
+      .maybeSingle();
+    if (error) {
+      return res.status(500).json({ ok: false, error: 'Unable to check this email right now.' });
+    }
+    if (existing) {
+      return res.status(409).json({
+        ok: false,
+        error: 'An account with this email already exists. Please log in instead.',
+      });
+    }
   }
 
   const otp = String(crypto.randomInt(100000, 999999));

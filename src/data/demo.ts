@@ -1,5 +1,6 @@
 import type { PaymentRecord, Restaurant, TableOrder, WaiterCall } from '../types';
 import { generateTemplateMenu, getBusinessTypeMeta } from './menuTemplates';
+import { createTableAccessToken } from '../utils/security';
 
 export const DEMO_RESTAURANT_ID = 'qarvia-demo';
 export const DEMO_RESTAURANT_SLUG = 'qarvia-demo';
@@ -30,7 +31,7 @@ export function buildDemoExperience(): DemoExperience {
     { id: 'd-t4', label: 'Garden 1', seats: 6, zone: 'Garden' },
     { id: 'd-t5', label: 'Chef Counter', seats: 2, zone: 'Open Kitchen' },
     { id: 'd-t6', label: 'Bar Seat 1', seats: 1, zone: 'Bar' },
-  ];
+  ].map((table) => ({ ...table, accessToken: createTableAccessToken() }));
 
   const restaurant: Restaurant = {
     id: DEMO_RESTAURANT_ID,

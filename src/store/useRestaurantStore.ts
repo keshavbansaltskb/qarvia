@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import type {
   BusinessType,
   DomainStatus,
@@ -21,6 +21,7 @@ import type {
 import { generateTemplateMenu, getBusinessTypeMeta } from '../data/menuTemplates';
 import { buildDemoExperience, DEMO_RESTAURANT_ID } from '../data/demo';
 import { getTableLimit } from '../data/plans';
+import { createTableAccessToken, ensureTableAccessToken } from '../utils/security';
 
 interface PersistedState {
   restaurants: Restaurant[];
@@ -32,6 +33,17 @@ interface PersistedState {
 const STORAGE_KEY = 'qarvia_saas_v3';
 const SESSION_KEY = 'qarvia_session_v3';
 const CHANNEL_NAME = 'qarvia_saas_sync_v3';
+
+/**
+ * Module-level auth mirrors so background sync helpers can sign privileged
+ * writes without threading tokens through every callback.
+ */
+let activeOwnerToken: string | null = null;
+let activeAdminToken: string | null = null;
+
+function authTokenForRequests(): string | null {
+  return activeAdminToken || activeOwnerToken;
+}
 
 /** Sample accounts from the earlier demo build are purged on load. */
 const LEGACY_DEMO_IDS = new Set([
@@ -90,6 +102,7 @@ function getInitialSession(): SessionState {
       const parsed = JSON.parse(raw) as SessionState;
       return {
         ownerRestaurantId: parsed.ownerRestaurantId ?? null,
+        ownerToken: parsed.ownerToken ?? null,
         superAdminToken: parsed.superAdminToken ?? null,
       };
     }
@@ -98,6 +111,7 @@ function getInitialSession(): SessionState {
   }
   return {
     ownerRestaurantId: null,
+    ownerToken: null,
     superAdminToken: null,
   };
 }
@@ -128,19 +142,27 @@ function mergeCategoryNames(existing: string[] | undefined, added: string[]): st
   return next;
 }
 
-async function syncCloudAction(action: string, payload: unknown) {
+async function syncCloudAction(
+  action: string,
+  payload: unknown
+): Promise<Record<string, unknown> | null> {
   const p = payload as { restaurantId?: string; isDemo?: boolean } | undefined;
   if (p?.restaurantId === DEMO_RESTAURANT_ID || p?.isDemo) {
-    return;
+    return null;
   }
   try {
-    await fetch('/api/state', {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    const token = authTokenForRequests();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch('/api/state', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ action, payload }),
     });
+    return (await res.json().catch(() => null)) as Record<string, unknown> | null;
   } catch {
     // Offline or local-only mode: localStorage already updated
+    return null;
   }
 }
 
@@ -148,6 +170,11 @@ export function useRestaurantStore() {
   const [state, setState] = useState<PersistedState>(() => getInitialState());
   const [session, setSession] = useState<SessionState>(() => getInitialSession());
   const [cloudDatabaseConnected, setCloudDatabaseConnected] = useState(false);
+  const [cloudStatusKnown, setCloudStatusKnown] = useState(false);
+  const legacyTokenAttempted = useRef(false);
+
+  activeOwnerToken = session.ownerToken;
+  activeAdminToken = session.superAdminToken;
 
   const persistAndBroadcast = useCallback((next: PersistedState) => {
     try {
@@ -192,12 +219,36 @@ export function useRestaurantStore() {
 
     const fetchCloudState = async () => {
       try {
-        const res = await fetch('/api/state');
-        if (!res.ok || !active) return;
+        const headers: Record<string, string> = {};
+        const token = authTokenForRequests();
+        if (token) headers.Authorization = `Bearer ${token}`;
+        const res = await fetch('/api/state', { headers });
+        if (!active) return;
+        if (res.status === 401) {
+          // The stored session expired or was revoked. Drop it and let the
+          // legacy auto-login effect mint a fresh token from cached credentials.
+          setCloudStatusKnown(true);
+          setCloudDatabaseConnected(true);
+          activeOwnerToken = null;
+          activeAdminToken = null;
+          updateSession((prev) => ({
+            ...prev,
+            ownerToken: null,
+            superAdminToken: null,
+          }));
+          return;
+        }
+        if (!res.ok) return;
         const data = await res.json();
-        if (!active || !data?.configured) return;
+        if (!active) return;
+        setCloudStatusKnown(true);
+        if (!data?.configured) return;
         setCloudDatabaseConnected(true);
         if (Array.isArray(data.restaurants)) {
+          // Anonymous hydration must never overwrite an owner's private
+          // workspace (tokens, payment secrets, credentials) with the
+          // sanitized public view while their token is being refreshed.
+          if (!token && session.ownerRestaurantId) return;
           const hydrated = cleanState({
             restaurants: data.restaurants,
             orders: data.orders ?? [],
@@ -267,7 +318,13 @@ export function useRestaurantStore() {
       if (pollTimer) window.clearInterval(pollTimer);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [persistAndBroadcast]);
+  }, [
+    persistAndBroadcast,
+    session.ownerToken,
+    session.superAdminToken,
+    session.ownerRestaurantId,
+    updateSession,
+  ]);
 
   useEffect(() => {
     const handleStorage = (e: StorageEvent) => {
@@ -298,7 +355,7 @@ export function useRestaurantStore() {
   }, []);
 
   const registerRestaurant = useCallback(
-    (input: {
+    async (input: {
       ownerName: string;
       ownerEmail: string;
       ownerPassword: string;
@@ -312,7 +369,10 @@ export function useRestaurantStore() {
       accentColor?: string;
       currency?: string;
       taxRate?: number;
-    }): { ok: true; restaurant: Restaurant } | { ok: false; error: string } => {
+      emailVerificationToken?: string;
+    }): Promise<
+      { ok: true; restaurant: Restaurant } | { ok: false; error: string }
+    > => {
       const emailLower = input.ownerEmail.trim().toLowerCase();
       if (state.restaurants.some((r) => r.ownerEmail.toLowerCase() === emailLower)) {
         return { ok: false, error: 'An account with this email already exists. Please log in.' };
@@ -335,6 +395,7 @@ export function useRestaurantStore() {
         label: `Table ${i + 1}`,
         seats: i % 2 === 0 ? 2 : 4,
         zone: i < 4 ? 'Main Dining' : 'Patio',
+        accessToken: createTableAccessToken(),
       }));
 
       const newRestaurant: Restaurant = {
@@ -387,7 +448,34 @@ export function useRestaurantStore() {
         restaurants: [...prev.restaurants, newRestaurant],
       }));
       updateSession((prev) => ({ ...prev, ownerRestaurantId: newRestaurant.id }));
-      void syncCloudAction('upsert_restaurant', newRestaurant);
+      const response = await syncCloudAction('upsert_restaurant', {
+        ...newRestaurant,
+        emailVerificationToken: input.emailVerificationToken,
+      });
+      if (response && response.ok === false) {
+        updateState((prev) => ({
+          ...prev,
+          restaurants: prev.restaurants.filter((r) => r.id !== newRestaurant.id),
+        }));
+        updateSession((prev) =>
+          prev.ownerRestaurantId === newRestaurant.id
+            ? { ...prev, ownerRestaurantId: null, ownerToken: null }
+            : prev
+        );
+        return {
+          ok: false,
+          error:
+            typeof response.error === 'string'
+              ? response.error
+              : 'Could not create your restaurant. Please try again.',
+        };
+      }
+      const ownerToken =
+        typeof response?.ownerToken === 'string' ? response.ownerToken : null;
+      if (ownerToken) {
+        activeOwnerToken = ownerToken;
+        updateSession((prev) => ({ ...prev, ownerToken }));
+      }
       return { ok: true, restaurant: newRestaurant };
     },
     [state.restaurants, updateState, updateSession]
@@ -409,6 +497,7 @@ export function useRestaurantStore() {
           ok?: boolean;
           mode?: 'cloud' | 'local';
           restaurantId?: string;
+          ownerToken?: string;
           error?: string;
         };
 
@@ -421,7 +510,12 @@ export function useRestaurantStore() {
           if (!match) {
             return { ok: false, error: 'Restaurant record not synced yet. Refresh and retry.' };
           }
-          updateSession((prev) => ({ ...prev, ownerRestaurantId: match.id }));
+          activeOwnerToken = data.ownerToken ?? null;
+          updateSession((prev) => ({
+            ...prev,
+            ownerRestaurantId: match.id,
+            ownerToken: data.ownerToken ?? null,
+          }));
           return { ok: true, restaurant: match };
         }
       } catch {
@@ -434,7 +528,11 @@ export function useRestaurantStore() {
       if (!match) {
         return { ok: false, error: 'Invalid email or password.' };
       }
-      updateSession((prev) => ({ ...prev, ownerRestaurantId: match.id }));
+      updateSession((prev) => ({
+        ...prev,
+        ownerRestaurantId: match.id,
+        ownerToken: null,
+      }));
       return { ok: true, restaurant: match };
     },
     [state.restaurants, updateSession]
@@ -442,13 +540,23 @@ export function useRestaurantStore() {
 
   const loginOwnerQuick = useCallback(
     (restaurantId: string) => {
-      updateSession((prev) => ({ ...prev, ownerRestaurantId: restaurantId }));
+      activeOwnerToken = null;
+      updateSession((prev) => ({
+        ...prev,
+        ownerRestaurantId: restaurantId,
+        ownerToken: null,
+      }));
     },
     [updateSession]
   );
 
   const logoutOwner = useCallback(() => {
-    updateSession((prev) => ({ ...prev, ownerRestaurantId: null }));
+    activeOwnerToken = null;
+    updateSession((prev) => ({
+      ...prev,
+      ownerRestaurantId: null,
+      ownerToken: null,
+    }));
   }, [updateSession]);
 
   const setSuperAdminToken = useCallback(
@@ -462,6 +570,51 @@ export function useRestaurantStore() {
     if (updated.isDemo) return;
     void syncCloudAction('upsert_restaurant', updated);
   }, []);
+
+  // Sessions created before owner API tokens existed only stored a restaurant
+  // id. Try one password login with the locally cached credentials so the
+  // dashboard can resume with scoped, authenticated reads.
+  useEffect(() => {
+    if (!cloudDatabaseConnected || session.ownerToken || session.superAdminToken) return;
+    const restaurantId = session.ownerRestaurantId;
+    if (!restaurantId || legacyTokenAttempted.current) return;
+    const local = state.restaurants.find((r) => r.id === restaurantId);
+    if (!local?.ownerEmail || !local.ownerPassword) return;
+    legacyTokenAttempted.current = true;
+    void loginOwner(local.ownerEmail, local.ownerPassword);
+  }, [
+    cloudDatabaseConnected,
+    session.ownerToken,
+    session.ownerRestaurantId,
+    session.superAdminToken,
+    state.restaurants,
+    loginOwner,
+  ]);
+
+  // Backfill QR access tokens for tables created before table-level security
+  // existed. Tokens are persisted to the cloud immediately for this owner.
+  useEffect(() => {
+    const restaurantId = session.ownerRestaurantId;
+    if (!restaurantId) return;
+    const current = state.restaurants.find((r) => r.id === restaurantId);
+    if (!current || current.tables.length === 0) return;
+    if (!current.tables.some((t) => !t.accessToken)) return;
+    const next: Restaurant = {
+      ...current,
+      tables: current.tables.map(ensureTableAccessToken),
+    };
+    updateState((prev) => ({
+      ...prev,
+      restaurants: prev.restaurants.map((r) => (r.id === restaurantId ? next : r)),
+    }));
+    syncRestaurantRow(next);
+  }, [
+    session.ownerRestaurantId,
+    session.ownerToken,
+    state.restaurants,
+    updateState,
+    syncRestaurantRow,
+  ]);
 
   const updateRestaurantSettings = useCallback(
     (
@@ -735,7 +888,11 @@ export function useRestaurantStore() {
         return null;
       }
       const id = `t-${Math.random().toString(36).slice(2, 6)}`;
-      const created: TableConfig = { ...table, id };
+      const created: TableConfig = {
+        ...table,
+        id,
+        accessToken: createTableAccessToken(),
+      };
       updateState((prev) => ({
         ...prev,
         restaurants: prev.restaurants.map((r) => {
@@ -770,12 +927,13 @@ export function useRestaurantStore() {
       restaurantId: string,
       tableId: string,
       items: OrderLineItem[],
-      kitchenNotes?: string
+      kitchenNotes?: string,
+      tableToken?: string
     ): TableOrder | null => {
       if (items.length === 0) return null;
       const orderId = uid('ord');
       const createdAt = new Date().toISOString();
-      let createdOrder: TableOrder | null = null;
+      const createdOrderRef: { current: TableOrder | null } = { current: null };
       updateState((prev) => {
         const restaurant = prev.restaurants.find((r) => r.id === restaurantId);
         if (!restaurant) return prev;
@@ -784,7 +942,7 @@ export function useRestaurantStore() {
           items.reduce((acc, item) => acc + item.price * item.quantity, 0).toFixed(2)
         );
         const tax = Number((subtotal * restaurant.taxRate).toFixed(2));
-        createdOrder = {
+        const createdOrder: TableOrder = {
           id: orderId,
           restaurantId,
           tableId,
@@ -797,13 +955,15 @@ export function useRestaurantStore() {
           createdAt,
           kitchenNotes: kitchenNotes?.trim() || undefined,
         };
+        createdOrderRef.current = createdOrder;
         return {
           ...prev,
           orders: [createdOrder, ...prev.orders],
         };
       });
+      const createdOrder = createdOrderRef.current;
       if (createdOrder) {
-        void syncCloudAction('insert_order', createdOrder);
+        void syncCloudAction('insert_order', { ...createdOrder, tableToken });
       }
       return createdOrder;
     },
@@ -811,7 +971,7 @@ export function useRestaurantStore() {
   );
 
   const cancelOrder = useCallback(
-    (orderId: string) => {
+    (orderId: string, tableToken?: string) => {
       const order = state.orders.find((o) => o.id === orderId);
       if (!order || order.paid) return;
       updateState((prev) => ({
@@ -822,6 +982,8 @@ export function useRestaurantStore() {
         void syncCloudAction('delete_order', {
           orderId,
           restaurantId: order.restaurantId,
+          tableId: order.tableId,
+          tableToken,
         });
       }
     },
@@ -844,7 +1006,13 @@ export function useRestaurantStore() {
   );
 
   const callWaiter = useCallback(
-    (restaurantId: string, tableId: string, reason: string, note?: string): WaiterCall => {
+    (
+      restaurantId: string,
+      tableId: string,
+      reason: string,
+      note?: string,
+      tableToken?: string
+    ): WaiterCall => {
       const callId = uid('call');
       const createdAt = new Date().toISOString();
       let created: WaiterCall = {
@@ -867,7 +1035,7 @@ export function useRestaurantStore() {
         };
       });
       if (restaurantId !== DEMO_RESTAURANT_ID) {
-        void syncCloudAction('insert_call', created);
+        void syncCloudAction('insert_call', { ...created, tableToken });
       }
       return created;
     },
@@ -903,11 +1071,12 @@ export function useRestaurantStore() {
         razorpayOrderId?: string;
         verificationStatus?: PaymentVerificationStatus;
         last4?: string;
-      }
+      },
+      tableToken?: string
     ): PaymentRecord | null => {
       const paymentId = uid('pay');
       const paidAt = new Date().toISOString();
-      let receipt: PaymentRecord | null = null;
+      const receiptRef: { current: PaymentRecord | null } = { current: null };
       updateState((prev) => {
         const unpaidOrders = prev.orders.filter(
           (o) => o.restaurantId === restaurantId && o.tableId === tableId && !o.paid
@@ -924,7 +1093,7 @@ export function useRestaurantStore() {
         const orderIds = unpaidOrders.map((o) => o.id);
         const verificationStatus = extras?.verificationStatus ?? 'verified';
 
-        receipt = {
+        const receipt: PaymentRecord = {
           id: paymentId,
           restaurantId,
           tableId,
@@ -942,6 +1111,7 @@ export function useRestaurantStore() {
           last4: extras?.last4,
           paidAt,
         };
+        receiptRef.current = receipt;
 
         return {
           ...prev,
@@ -951,8 +1121,9 @@ export function useRestaurantStore() {
           payments: [receipt, ...prev.payments],
         };
       });
+      const receipt = receiptRef.current;
       if (receipt) {
-        void syncCloudAction('record_payment', receipt);
+        void syncCloudAction('record_payment', { ...receipt, tableToken });
       }
       return receipt;
     },
@@ -1043,6 +1214,7 @@ export function useRestaurantStore() {
     ...state,
     session,
     cloudDatabaseConnected,
+    cloudStatusKnown,
     registerRestaurant,
     loginOwner,
     loginOwnerQuick,

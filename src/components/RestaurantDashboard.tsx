@@ -54,6 +54,7 @@ import type {
 import { getTableLimit, PLAN_PRICING } from '../data/plans';
 import { parseMenuText, type ParsedMenuItem } from '../utils/menuPdf';
 import { Modal } from './Modal';
+import { ConfirmDialog } from './ConfirmDialog';
 import { QrCodeCard } from './QrCodeCard';
 import { CategoryIcon, DietaryBadges } from './DishArtwork';
 import {
@@ -97,8 +98,12 @@ interface RestaurantDashboardProps {
   onDeleteTable: (restaurantId: string, tableId: string) => void;
   onAdvanceOrderStatus: (orderId: string, status: OrderStatus) => void;
   onUpdateWaiterCallStatus: (callId: string, status: WaiterCallStatus) => void;
-  onOpenStorefront: (slug: string, tableId?: string) => void;
-  onPreviewCustomDomain: (domain: string, tableId?: string) => void;
+  onOpenStorefront: (slug: string, tableId?: string, tableToken?: string) => void;
+  onPreviewCustomDomain: (
+    domain: string,
+    tableId?: string,
+    tableToken?: string
+  ) => void;
 }
 
 type DashboardTab = DashboardPage;
@@ -222,6 +227,8 @@ export function RestaurantDashboard({
   const [categoryMsg, setCategoryMsg] = useState('');
   const [renamingCategory, setRenamingCategory] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
+  const [categoryPendingDelete, setCategoryPendingDelete] = useState<string | null>(null);
+  const [planPendingChange, setPlanPendingChange] = useState<PlanTier | null>(null);
 
   // Add Table
   const [newTableLabel, setNewTableLabel] = useState('');
@@ -435,10 +442,7 @@ export function RestaurantDashboard({
       );
       return;
     }
-    if (!window.confirm(`Delete the empty category “${name}”?`)) return;
-    onDeleteCategory(restaurant.id, name);
-    setCategoryMsg(`Category “${name}” removed.`);
-    window.setTimeout(() => setCategoryMsg(''), 3000);
+    setCategoryPendingDelete(name);
   };
 
   const handleAddTableSubmit = (e: React.FormEvent) => {
@@ -575,7 +579,13 @@ export function RestaurantDashboard({
   const handlePrintAllTableQrs = async () => {
     const cards = await Promise.all(
       restaurant.tables.map(async (t) => {
-        const url = buildPublicStorefrontUrl(baseUrl, restaurant, t.id, useCustomDomainForQr);
+        const url = buildPublicStorefrontUrl(
+          baseUrl,
+          restaurant,
+          t.id,
+          useCustomDomainForQr,
+          t.accessToken
+        );
         const dataUrl = await generateQrDataUrl(url, '#18181B');
         return { table: t, url, dataUrl };
       })
@@ -1325,7 +1335,7 @@ export function RestaurantDashboard({
                   useCustomDomainForQr={useCustomDomainForQr}
                   unpaidTotal={unpaidTotal}
                   hasOpenCall={hasOpenCall}
-                  onSimulateScan={(slug, tid) => onOpenStorefront(slug, tid)}
+                  onSimulateScan={(slug, tid, token) => onOpenStorefront(slug, tid, token)}
                   onDeleteTable={
                     restaurant.tables.length > 1
                       ? (tid) => onDeleteTable(restaurant.id, tid)
@@ -2142,15 +2152,8 @@ export function RestaurantDashboard({
                     key={tier}
                     type="button"
                     onClick={() => {
-                      if (
-                        tier === 'starter' &&
-                        restaurant.tables.length > 5 &&
-                        !window.confirm(
-                          `Starter includes 5 table QR codes. Switching will keep the first 5 tables and remove ${
-                            restaurant.tables.length - 5
-                          } more. Continue?`
-                        )
-                      ) {
+                      if (tier === 'starter' && restaurant.tables.length > 5) {
+                        setPlanPendingChange(tier);
                         return;
                       }
                       onUpdateSettings(restaurant.id, { plan: tier });
@@ -2258,7 +2261,8 @@ export function RestaurantDashboard({
                     onClick={() =>
                       onPreviewCustomDomain(
                         restaurant.customDomain.domain,
-                        restaurant.tables[0]?.id
+                        restaurant.tables[0]?.id,
+                        restaurant.tables[0]?.accessToken
                       )
                     }
                     className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold"
@@ -2730,6 +2734,39 @@ export function RestaurantDashboard({
           </div>
         </div>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(categoryPendingDelete)}
+        title="Delete this category?"
+        description={`“${categoryPendingDelete ?? ''}” is empty, so guests will no longer see it on your menu.`}
+        confirmLabel="Delete category"
+        cancelLabel="Keep category"
+        onCancel={() => setCategoryPendingDelete(null)}
+        onConfirm={() => {
+          const name = categoryPendingDelete;
+          setCategoryPendingDelete(null);
+          if (!name) return;
+          onDeleteCategory(restaurant.id, name);
+          setCategoryMsg(`Category “${name}” removed.`);
+          window.setTimeout(() => setCategoryMsg(''), 3000);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(planPendingChange)}
+        title="Switch to Starter?"
+        description={`Starter includes 5 table QR codes. Switching will keep your first 5 tables and remove ${
+          restaurant.tables.length - 5
+        } more. Printed QR codes for removed tables stop working.`}
+        confirmLabel="Switch to Starter"
+        cancelLabel="Stay on current plan"
+        onCancel={() => setPlanPendingChange(null)}
+        onConfirm={() => {
+          const tier = planPendingChange;
+          setPlanPendingChange(null);
+          if (tier) onUpdateSettings(restaurant.id, { plan: tier });
+        }}
+      />
     </div>
   );
 }

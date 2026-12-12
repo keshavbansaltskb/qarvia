@@ -7,6 +7,8 @@ interface ModalProps {
   title: string;
   subtitle?: string;
   maxWidthClass?: string;
+  /** Optional selector for the element that should receive focus on open. */
+  autoFocusSelector?: string;
   children: React.ReactNode;
 }
 
@@ -16,6 +18,7 @@ export function Modal({
   title,
   subtitle,
   maxWidthClass = 'max-w-lg',
+  autoFocusSelector,
   children,
 }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -32,13 +35,16 @@ export function Modal({
     openerRef.current = document.activeElement as HTMLElement | null;
 
     const timer = window.setTimeout(() => {
+      const explicit = autoFocusSelector
+        ? panelRef.current?.querySelector<HTMLElement>(autoFocusSelector)
+        : null;
       const prefersInput = panelRef.current?.querySelector<HTMLElement>(
         'input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled])'
       );
       const firstFocusable = panelRef.current?.querySelector<HTMLElement>(
         'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
       );
-      (prefersInput ?? firstFocusable ?? panelRef.current)?.focus();
+      (explicit ?? prefersInput ?? firstFocusable ?? panelRef.current)?.focus();
     }, 10);
 
     const handleKeyDown = (e: KeyboardEvent) => {

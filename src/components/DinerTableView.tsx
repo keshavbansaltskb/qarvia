@@ -13,6 +13,7 @@ import {
   QrCode,
   Receipt,
   Search,
+  ShieldCheck,
   ShoppingBag,
   Smartphone,
   Trash2,
@@ -31,6 +32,7 @@ import type {
   WaiterCallReason,
 } from '../types';
 import { Modal } from './Modal';
+import { ConfirmDialog } from './ConfirmDialog';
 import { CategoryIcon, DietaryBadges } from './DishArtwork';
 import {
   buildUpiPaymentUri,
@@ -42,11 +44,12 @@ import {
 interface DinerTableViewProps {
   restaurant: Restaurant;
   tableId: string;
+  /** Secret from this table's QR. Required for table-scoped API writes. */
+  tableToken?: string;
   servedViaCustomDomain?: string;
   orders: TableOrder[];
   waiterCalls: WaiterCall[];
   payments: PaymentRecord[];
-  onSwitchTable: (tableId: string) => void;
   onPlaceOrder: (
     restaurantId: string,
     tableId: string,
@@ -94,11 +97,11 @@ const DIETARY_FILTERS: { id: DietaryTag; label: string }[] = [
 export function DinerTableView({
   restaurant,
   tableId,
+  tableToken,
   servedViaCustomDomain,
   orders,
   waiterCalls,
   payments,
-  onSwitchTable,
   onPlaceOrder,
   onCallWaiter,
   onCancelOrder,
@@ -123,6 +126,7 @@ export function DinerTableView({
   const [showCartModal, setShowCartModal] = useState(false);
   const [showOrdersModal, setShowOrdersModal] = useState(false);
   const [showPaidHistory, setShowPaidHistory] = useState(false);
+  const [orderPendingRemoval, setOrderPendingRemoval] = useState<TableOrder | null>(null);
   const [showWaiterModal, setShowWaiterModal] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
 
@@ -433,11 +437,12 @@ export function DinerTableView({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             restaurantId: restaurant.id,
+            tableId: table.id,
+            tableToken,
+            tip: computedTip,
             amount: grandTotal,
             currency: restaurant.currency,
             receipt: `tt-${table.id}-${Date.now()}`,
-            keyId: restaurant.paymentConfig.razorpayKeyId,
-            keySecret: restaurant.paymentConfig.razorpayKeySecret,
           }),
         });
         const orderData = (await orderResp.json()) as {
@@ -479,8 +484,9 @@ export function DinerTableView({
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 restaurantId: restaurant.id,
+                tableId: table.id,
+                tableToken,
                 ...response,
-                keySecret: restaurant.paymentConfig.razorpayKeySecret,
               }),
             });
             const verifyData = (await verifyResp.json()) as { ok?: boolean; error?: string };
@@ -620,21 +626,10 @@ export function DinerTableView({
           </div>
 
           <div className="shrink-0">
-            <label htmlFor="table-switcher" className="block text-[11px] font-bold uppercase tracking-wider text-[#645454]">
-              Active Table QR
-            </label>
-            <select
-              id="table-switcher"
-              value={table.id}
-              onChange={(e) => onSwitchTable(e.target.value)}
-              className="mt-1 px-3 py-2 rounded-xl border border-[#F5D5D5] bg-[#FFFDFB] text-xs font-semibold text-[#2A0A0A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626]"
-            >
-              {restaurant.tables.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.label} ({t.zone})
-                </option>
-              ))}
-            </select>
+            <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 text-[11px] font-bold text-emerald-800">
+              <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+              Verified table QR
+            </span>
           </div>
         </div>
 
@@ -1127,13 +1122,8 @@ export function DinerTableView({
                         <button
                           type="button"
                           onClick={() => {
-                            if (
-                              window.confirm(
-                                `Remove this order from ${table.label}? The kitchen will stop preparing it.`
-                              )
-                            ) {
-                              onCancelOrder(order.id);
-                            }
+                            setOrderPendingRemoval(order);
+                            setShowOrdersModal(false);
                           }}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#FECACA] text-[11px] font-bold text-[#991B1B] hover:bg-[#FEF2F2] shrink-0"
                         >
@@ -1643,6 +1633,31 @@ export function DinerTableView({
           </form>
         )}
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(orderPendingRemoval)}
+        title="Remove this order?"
+        description={
+          orderPendingRemoval
+            ? `Remove this order from ${table.label}? The kitchen will stop preparing it and the bill will update immediately.`
+            : ''
+        }
+        confirmLabel="Remove order"
+        cancelLabel="Keep order"
+        onCancel={() => {
+          setOrderPendingRemoval(null);
+          setShowOrdersModal(true);
+        }}
+        onConfirm={() => {
+          const order = orderPendingRemoval;
+          setOrderPendingRemoval(null);
+          if (order) {
+            onCancelOrder(order.id);
+            showToast('Order removed. Your updated bill is ready.');
+          }
+          setShowOrdersModal(true);
+        }}
+      />
     </div>
   );
 }

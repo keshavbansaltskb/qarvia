@@ -10,7 +10,7 @@ interface QrCodeCardProps {
   useCustomDomainForQr?: boolean;
   unpaidTotal: number;
   hasOpenCall: boolean;
-  onSimulateScan: (slug: string, tableId: string) => void;
+  onSimulateScan: (slug: string, tableId: string, tableToken?: string) => void;
   onDeleteTable?: (tableId: string) => void;
 }
 
@@ -29,8 +29,11 @@ export function QrCodeCard({
     baseUrl,
     restaurant,
     table.id,
-    useCustomDomainForQr
+    useCustomDomainForQr,
+    table.accessToken
   );
+  // Printed cards show the friendly URL; the secret key lives inside the QR only.
+  const displayUrl = tableUrl.replace(/\?.*$/, '');
   const usingCustom =
     useCustomDomainForQr &&
     restaurant.customDomain.status === 'verified' &&
@@ -88,7 +91,7 @@ export function QrCodeCard({
             <img src="${qrDataUrl}" alt="QR Code for ${table.label}" />
             <p><strong>Scan to view menu &amp; order</strong></p>
             <p>Call your waiter or pay at your table anytime</p>
-            <div class="url">${tableUrl}</div>
+            <div class="url">${displayUrl}</div>
             <div class="powered"><img src="${window.location.origin}/brand-logo.png" alt="" /> Powered by Qarvia</div>
           </div>
           <script>window.onload = () => { window.print(); };</script>
@@ -169,7 +172,7 @@ export function QrCodeCard({
       <div className="mt-3 pt-3 border-t border-[#F5D5D5]/70 flex flex-wrap gap-2">
         <button
           type="button"
-          onClick={() => onSimulateScan(restaurant.slug, table.id)}
+          onClick={() => onSimulateScan(restaurant.slug, table.id, table.accessToken)}
           className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626] focus-visible:ring-offset-1"
         >
           <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />

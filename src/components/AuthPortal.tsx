@@ -34,7 +34,8 @@ interface AuthPortalProps {
     businessType: BusinessType;
     plan: PlanTier;
     tableCount?: number;
-  }) => { ok: true; restaurant: Restaurant } | { ok: false; error: string };
+    emailVerificationToken?: string;
+  }) => Promise<{ ok: true; restaurant: Restaurant } | { ok: false; error: string }>;
   onLogin: (
     email: string,
     password: string
@@ -144,13 +145,17 @@ export function AuthPortal({
           otpToken,
         }),
       });
-      const data = (await resp.json()) as { ok?: boolean; error?: string };
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        error?: string;
+        verifiedEmailToken?: string;
+      };
       if (!resp.ok || !data.ok) {
         setError(data.error || 'That code did not match. Please try again.');
         return;
       }
 
-      const res = onRegister({
+      const res = await onRegister({
         ownerName,
         ownerEmail,
         ownerPassword,
@@ -159,6 +164,7 @@ export function AuthPortal({
         businessType,
         plan,
         tableCount: plan === 'starter' ? 5 : 8,
+        emailVerificationToken: data.verifiedEmailToken,
       });
 
       if (!res.ok) {

@@ -5,8 +5,10 @@ export function buildPublicStorefrontUrl(
   baseUrl: string,
   restaurant: Pick<Restaurant, 'slug' | 'customDomain'>,
   tableId?: string,
-  preferCustomDomain = false
+  preferCustomDomain = false,
+  accessToken?: string
 ): string {
+  const secureQuery = accessToken ? `?k=${encodeURIComponent(accessToken)}` : '';
   if (
     preferCustomDomain &&
     restaurant.customDomain.status === 'verified' &&
@@ -16,14 +18,14 @@ export function buildPublicStorefrontUrl(
       .replace(/^https?:\/\//i, '')
       .replace(/\/+$/, '');
     return tableId
-      ? `https://${cleanDomain}/table/${encodeURIComponent(tableId)}`
+      ? `https://${cleanDomain}/table/${encodeURIComponent(tableId)}${secureQuery}`
       : `https://${cleanDomain}`;
   }
 
   const cleanBase = baseUrl.replace(/#.*$/, '').replace(/\/+$/, '');
   const slug = encodeURIComponent(restaurant.slug);
   if (tableId) {
-    return `${cleanBase}/r/${slug}/${encodeURIComponent(tableId)}`;
+    return `${cleanBase}/r/${slug}/${encodeURIComponent(tableId)}${secureQuery}`;
   }
   return `${cleanBase}/r/${slug}`;
 }

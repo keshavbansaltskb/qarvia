@@ -76,6 +76,8 @@ export interface Restaurant {
   taxRate: number;
   tables: TableConfig[];
   menu: MenuItem[];
+  /** Owner-defined categories that may not have dishes yet. */
+  categories?: string[];
 }
 
 export interface OrderLineItem {
@@ -159,9 +161,30 @@ export type AdminSection =
   | 'calls'
   | 'settings';
 
+export type DashboardPage =
+  | 'overview'
+  | 'tables'
+  | 'menu'
+  | 'orders'
+  | 'sales'
+  | 'gateways'
+  | 'settings'
+  | 'domain';
+
+export const DASHBOARD_PAGES: DashboardPage[] = [
+  'overview',
+  'tables',
+  'menu',
+  'orders',
+  'sales',
+  'gateways',
+  'settings',
+  'domain',
+];
+
 export type AppRoute =
   | { view: 'home' }
   | { view: 'auth'; mode: 'signup' | 'login' }
-  | { view: 'dashboard'; slug?: string }
+  | { view: 'dashboard'; slug?: string; page?: DashboardPage }
   | { view: 'storefront'; slug?: string; customDomain?: string; tableId?: string }
   | { view: 'super-admin'; section?: AdminSection };

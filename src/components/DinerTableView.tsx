@@ -15,6 +15,7 @@ import {
   Search,
   ShoppingBag,
   Smartphone,
+  Trash2,
   UtensilsCrossed,
   Wallet,
 } from 'lucide-react';
@@ -58,6 +59,7 @@ interface DinerTableViewProps {
     reason: string,
     note?: string
   ) => WaiterCall;
+  onCancelOrder: (orderId: string) => void;
   onCompletePayment: (
     restaurantId: string,
     tableId: string,
@@ -99,6 +101,7 @@ export function DinerTableView({
   onSwitchTable,
   onPlaceOrder,
   onCallWaiter,
+  onCancelOrder,
   onCompletePayment,
 }: DinerTableViewProps) {
   const table =
@@ -119,6 +122,7 @@ export function DinerTableView({
 
   const [showCartModal, setShowCartModal] = useState(false);
   const [showOrdersModal, setShowOrdersModal] = useState(false);
+  const [showPaidHistory, setShowPaidHistory] = useState(false);
   const [showWaiterModal, setShowWaiterModal] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
 
@@ -212,6 +216,11 @@ export function DinerTableView({
 
   const unpaidOrders = useMemo(
     () => tableOrders.filter((o) => !o.paid),
+    [tableOrders]
+  );
+
+  const paidTableOrders = useMemo(
+    () => tableOrders.filter((o) => o.paid),
     [tableOrders]
   );
 
@@ -1009,6 +1018,14 @@ export function DinerTableView({
                     <span className="w-16 text-right font-bold text-sm">
                       {formatMoney(line.price * line.quantity, restaurant.currency)}
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => setCart((prev) => prev.filter((_, i) => i !== idx))}
+                      aria-label={`Remove ${line.name} from order`}
+                      className="p-1.5 rounded-lg border border-[#F5D5D5] text-[#645454] hover:text-[#DC2626] hover:bg-[#FEF2F2]"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
                   </div>
                 </li>
               ))}
@@ -1062,55 +1079,133 @@ export function DinerTableView({
         subtitle="Track preparation progress across all rounds at your table."
       >
         {tableOrders.length === 0 ? (
-          <div className="py-8 text-center text-sm text-[#645454]">
+          <div className="py-10 text-center text-sm text-[#645454]">
+            <ShoppingBag className="w-8 h-8 mx-auto mb-2 text-[#F5D5D5]" aria-hidden="true" />
             No orders placed yet for {table.label}.
           </div>
         ) : (
           <div className="space-y-4">
-            {tableOrders.map((order) => (
-              <div
-                key={order.id}
-                className="border border-[#F5D5D5] rounded-2xl p-4 space-y-3 bg-[#FFFDFB]"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-mono text-[#645454]">
-                    {formatRelativeTime(order.createdAt)}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <span className="px-2.5 py-0.5 rounded-full text-xs font-bold capitalize bg-[#FEF2F2] text-[#991B1B] border border-[#FECACA]">
-                      {order.status}
-                    </span>
-                    <span
-                      className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
-                        order.paid
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-amber-100 text-amber-900'
-                      }`}
-                    >
-                      {order.paid ? 'Paid' : 'Unpaid'}
-                    </span>
-                  </div>
+            <div className="rounded-2xl border border-[#F5D5D5] bg-[#FFFDFB] px-4 py-3 flex items-center justify-between gap-3">
+              <div>
+                <div className="text-[10px] uppercase tracking-wider font-bold text-[#645454]">
+                  Current bill
                 </div>
-
-                <ul className="space-y-1 text-sm">
-                  {order.items.map((line, i) => (
-                    <li key={`${order.id}-${i}`} className="flex justify-between">
-                      <span>
-                        {line.quantity}× {line.name}
-                      </span>
-                      <span className="font-semibold">
-                        {formatMoney(line.price * line.quantity, restaurant.currency)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-
-                <div className="pt-2 border-t border-[#F5D5D5] flex justify-between text-sm font-bold">
-                  <span>Order Total (incl. tax)</span>
-                  <span>{formatMoney(order.subtotal + order.tax, restaurant.currency)}</span>
+                <div className="text-2xl font-extrabold text-[#2A0A0A]">
+                  {formatMoney(unpaidPreTip, restaurant.currency)}
+                </div>
+                <div className="text-[11px] text-[#645454]">
+                  {unpaidOrders.length} active order{unpaidOrders.length === 1 ? '' : 's'}
+                  {' · '}excludes tip
                 </div>
               </div>
-            ))}
+              <span className="px-3 py-1 rounded-full bg-[#FEF2F2] border border-[#FECACA] text-xs font-bold text-[#991B1B]">
+                {table.label}
+              </span>
+            </div>
+
+            {unpaidOrders.length === 0 ? (
+              <div className="py-4 text-center text-sm text-[#645454]">
+                Every order at this table is paid. Add more dishes below whenever you like.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {unpaidOrders.map((order) => (
+                  <div
+                    key={order.id}
+                    className="border border-[#F5D5D5] rounded-2xl p-4 space-y-2.5 bg-white"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-bold capitalize bg-[#FEF2F2] text-[#991B1B] border border-[#FECACA]">
+                          {order.status}
+                        </span>
+                        <span className="text-[11px] text-[#645454] truncate">
+                          Added {formatRelativeTime(order.createdAt)}
+                        </span>
+                      </div>
+                      {order.status !== 'served' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                `Remove this order from ${table.label}? The kitchen will stop preparing it.`
+                              )
+                            ) {
+                              onCancelOrder(order.id);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#FECACA] text-[11px] font-bold text-[#991B1B] hover:bg-[#FEF2F2] shrink-0"
+                        >
+                          <Trash2 className="w-3 h-3" aria-hidden="true" />
+                          Remove
+                        </button>
+                      )}
+                    </div>
+
+                    <ul className="space-y-1 text-sm">
+                      {order.items.map((line, i) => (
+                        <li key={`${order.id}-${i}`} className="flex justify-between gap-3">
+                          <span className="text-[#2A0A0A]">
+                            {line.quantity}× {line.name}
+                          </span>
+                          <span className="font-semibold text-[#2A0A0A]">
+                            {formatMoney(line.price * line.quantity, restaurant.currency)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+
+                    <div className="pt-2 border-t border-[#F5D5D5] flex justify-between text-sm font-bold text-[#2A0A0A]">
+                      <span>Total with tax</span>
+                      <span>{formatMoney(order.subtotal + order.tax, restaurant.currency)}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {paidTableOrders.length > 0 && (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setShowPaidHistory((prev) => !prev)}
+                  className="w-full py-2.5 rounded-xl border border-[#F5D5D5] bg-[#FFFDFB] text-xs font-semibold text-[#645454] hover:bg-[#FEF2F2]"
+                >
+                  {showPaidHistory ? 'Hide paid history' : 'Show paid history'} (
+                  {paidTableOrders.length})
+                </button>
+                {showPaidHistory && (
+                  <div className="mt-2 space-y-2">
+                    {paidTableOrders.map((order) => (
+                      <div
+                        key={order.id}
+                        className="border border-[#F5D5D5] rounded-xl px-3.5 py-3 bg-white/60 text-sm space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-[#645454]">
+                            {formatRelativeTime(order.createdAt)}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                            Paid
+                          </span>
+                        </div>
+                        {order.items.map((line, i) => (
+                          <div key={`${order.id}-h-${i}`} className="flex justify-between gap-3">
+                            <span className="text-[#645454]">
+                              {line.quantity}× {line.name}
+                            </span>
+                            <span className="font-semibold text-[#2A0A0A]">
+                              {formatMoney(line.price * line.quantity, restaurant.currency)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {unpaidPreTip > 0 && (
               <button

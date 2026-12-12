@@ -73,6 +73,7 @@ export function buildDemoExperience(): DemoExperience {
     taxRate: 0.05,
     tables,
     menu,
+    categories: Array.from(new Set(menu.map((item) => item.category))),
   };
 
   const first = menu[0];

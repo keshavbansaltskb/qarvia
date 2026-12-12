@@ -116,6 +116,18 @@ export function slugify(text: string): string {
   );
 }
 
+function mergeCategoryNames(existing: string[] | undefined, added: string[]): string[] {
+  const next = [...(existing ?? [])];
+  const seen = new Set(next.map((name) => name.toLowerCase()));
+  for (const raw of added) {
+    const name = raw.trim().replace(/\s+/g, ' ');
+    if (!name || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    next.push(name);
+  }
+  return next;
+}
+
 async function syncCloudAction(action: string, payload: unknown) {
   const p = payload as { restaurantId?: string; isDemo?: boolean } | undefined;
   if (p?.restaurantId === DEMO_RESTAURANT_ID || p?.isDemo) {
@@ -366,6 +378,9 @@ export function useRestaurantStore() {
         tables,
         menu: generateTemplateMenu(businessType),
       };
+      newRestaurant.categories = Array.from(
+        new Set(newRestaurant.menu.map((item) => item.category))
+      );
 
       updateState((prev) => ({
         ...prev,
@@ -568,7 +583,11 @@ export function useRestaurantStore() {
         ...prev,
         restaurants: prev.restaurants.map((r) => {
           if (r.id !== restaurantId) return r;
-          const next = { ...r, menu: [...r.menu, created] };
+          const next = {
+            ...r,
+            menu: [...r.menu, created],
+            categories: mergeCategoryNames(r.categories, [created.category]),
+          };
           syncRestaurantRow(next);
           return next;
         }),
@@ -590,7 +609,14 @@ export function useRestaurantStore() {
         ...prev,
         restaurants: prev.restaurants.map((r) => {
           if (r.id !== restaurantId) return r;
-          const next = { ...r, menu: [...r.menu, ...created] };
+          const next = {
+            ...r,
+            menu: [...r.menu, ...created],
+            categories: mergeCategoryNames(
+              r.categories,
+              created.map((item) => item.category)
+            ),
+          };
           syncRestaurantRow(next);
           return next;
         }),
@@ -625,6 +651,74 @@ export function useRestaurantStore() {
         restaurants: prev.restaurants.map((r) => {
           if (r.id !== restaurantId) return r;
           const next = { ...r, menu: r.menu.filter((m) => m.id !== itemId) };
+          syncRestaurantRow(next);
+          return next;
+        }),
+      }));
+    },
+    [updateState, syncRestaurantRow]
+  );
+
+  const addCategory = useCallback(
+    (restaurantId: string, rawName: string) => {
+      const name = rawName.trim().replace(/\s+/g, ' ');
+      if (!name) return;
+      updateState((prev) => ({
+        ...prev,
+        restaurants: prev.restaurants.map((r) => {
+          if (r.id !== restaurantId) return r;
+          const existing = r.categories ?? [];
+          if (existing.some((c) => c.toLowerCase() === name.toLowerCase())) return r;
+          const next = { ...r, categories: [...existing, name] };
+          syncRestaurantRow(next);
+          return next;
+        }),
+      }));
+    },
+    [updateState, syncRestaurantRow]
+  );
+
+  const renameCategory = useCallback(
+    (restaurantId: string, oldName: string, rawNewName: string) => {
+      const newName = rawNewName.trim().replace(/\s+/g, ' ');
+      if (!newName || newName.toLowerCase() === oldName.toLowerCase()) return;
+      updateState((prev) => ({
+        ...prev,
+        restaurants: prev.restaurants.map((r) => {
+          if (r.id !== restaurantId) return r;
+          const categories = mergeCategoryNames(
+            (r.categories ?? []).map((c) => (c === oldName ? newName : c)),
+            [newName]
+          );
+          const next = {
+            ...r,
+            categories: Array.from(
+              new Map(categories.map((c) => [c.toLowerCase(), c])).values()
+            ),
+            menu: r.menu.map((m) =>
+              m.category === oldName ? { ...m, category: newName } : m
+            ),
+          };
+          syncRestaurantRow(next);
+          return next;
+        }),
+      }));
+    },
+    [updateState, syncRestaurantRow]
+  );
+
+  const deleteCategory = useCallback(
+    (restaurantId: string, name: string) => {
+      updateState((prev) => ({
+        ...prev,
+        restaurants: prev.restaurants.map((r) => {
+          if (r.id !== restaurantId) return r;
+          const next = {
+            ...r,
+            categories: (r.categories ?? []).filter(
+              (c) => c.toLowerCase() !== name.toLowerCase()
+            ),
+          };
           syncRestaurantRow(next);
           return next;
         }),
@@ -714,6 +808,24 @@ export function useRestaurantStore() {
       return createdOrder;
     },
     [updateState]
+  );
+
+  const cancelOrder = useCallback(
+    (orderId: string) => {
+      const order = state.orders.find((o) => o.id === orderId);
+      if (!order || order.paid) return;
+      updateState((prev) => ({
+        ...prev,
+        orders: prev.orders.filter((o) => o.id !== orderId),
+      }));
+      if (order.restaurantId !== DEMO_RESTAURANT_ID) {
+        void syncCloudAction('delete_order', {
+          orderId,
+          restaurantId: order.restaurantId,
+        });
+      }
+    },
+    [state.orders, updateState]
   );
 
   const advanceOrderStatus = useCallback(
@@ -945,9 +1057,13 @@ export function useRestaurantStore() {
     importMenuItems,
     updateMenuItem,
     deleteMenuItem,
+    addCategory,
+    renameCategory,
+    deleteCategory,
     addTable,
     deleteTable,
     placeOrder,
+    cancelOrder,
     advanceOrderStatus,
     callWaiter,
     updateWaiterCallStatus,

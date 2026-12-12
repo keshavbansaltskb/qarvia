@@ -51,6 +51,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         taxRate: Number(row.tax_rate),
         tables: row.tables ?? [],
         menu: row.menu ?? [],
+        categories: row.categories ?? [],
       };
     });
 
@@ -166,6 +167,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           payment_config: mergedCfg,
           tables: r.tables,
           menu: r.menu,
+          categories: r.categories ?? [],
           created_at: r.createdAt,
         });
         if (error) throw error;
@@ -189,6 +191,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const { error } = await sb
           .from('table_orders')
           .update({ status: payload.status })
+          .eq('id', payload.orderId);
+        if (error) throw error;
+      } else if (action === 'delete_order') {
+        const { error } = await sb
+          .from('table_orders')
+          .delete()
           .eq('id', payload.orderId);
         if (error) throw error;
       } else if (action === 'insert_call') {

@@ -22,6 +22,7 @@ create table if not exists restaurants (
   payment_config jsonb not null default '{"upiEnabled":false,"upiId":"","merchantName":"","paytmMid":"","razorpayEnabled":false,"razorpayKeyId":"","razorpayKeySecret":"","cashEnabled":true}'::jsonb,
   tables jsonb not null default '[]'::jsonb,
   menu jsonb not null default '[]'::jsonb,
+  categories jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default now()
 );
 
@@ -72,6 +73,7 @@ create table if not exists payments (
 
 -- Safe migration for databases created before business types were added.
 alter table restaurants add column if not exists business_type text not null default 'restaurant';
+alter table restaurants add column if not exists categories jsonb not null default '[]'::jsonb;
 
 -- Clean up sample workspaces from early demo builds and local-only demo rows.
 delete from payments where restaurant_id in ('bella-notte', 'kuro-ramen', 'saffron-courtyard', 'solis-cafe', 'qarvia-demo');

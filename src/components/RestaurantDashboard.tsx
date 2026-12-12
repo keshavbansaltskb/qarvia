@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   BellRing,
   Check,
   CheckCircle2,
@@ -12,24 +13,32 @@ import {
   ExternalLink,
   FileText,
   FileUp,
+  FolderPlus,
   Globe,
+  LayoutDashboard,
   Link2,
   LogOut,
+  Menu as MenuIcon,
+  PencilLine,
   Plus,
   Printer,
   QrCode,
   Receipt,
+  Settings,
   ShieldCheck,
   Smartphone,
   Sparkles,
   Store,
+  Tag,
   Trash2,
+  TrendingUp,
   Upload,
   UtensilsCrossed,
   X,
   XCircle,
 } from 'lucide-react';
 import type {
+  DashboardPage,
   DietaryTag,
   MenuItem,
   OrderStatus,
@@ -59,6 +68,8 @@ interface RestaurantDashboardProps {
   orders: TableOrder[];
   waiterCalls: WaiterCall[];
   payments: PaymentRecord[];
+  activePage: DashboardPage;
+  onNavigatePage: (page: DashboardPage) => void;
   onLogout: () => void;
   onUpdateSettings: (
     restaurantId: string,
@@ -76,6 +87,9 @@ interface RestaurantDashboardProps {
   onImportMenuItems: (restaurantId: string, items: Omit<MenuItem, 'id'>[]) => void;
   onUpdateMenuItem: (restaurantId: string, itemId: string, patch: Partial<MenuItem>) => void;
   onDeleteMenuItem: (restaurantId: string, itemId: string) => void;
+  onAddCategory: (restaurantId: string, name: string) => void;
+  onRenameCategory: (restaurantId: string, oldName: string, newName: string) => void;
+  onDeleteCategory: (restaurantId: string, name: string) => void;
   onAddTable: (
     restaurantId: string,
     table: Omit<TableConfig, 'id'>
@@ -87,7 +101,42 @@ interface RestaurantDashboardProps {
   onPreviewCustomDomain: (domain: string, tableId?: string) => void;
 }
 
-type DashboardTab = 'qr' | 'menu' | 'live' | 'payments' | 'gateways' | 'domain';
+type DashboardTab = DashboardPage;
+
+const PAGE_META: Record<DashboardPage, { title: string; description: string }> = {
+  overview: {
+    title: 'Overview',
+    description: 'Your restaurant at a glance — sales, orders and guest requests.',
+  },
+  tables: {
+    title: 'Tables & QR codes',
+    description: 'Create tables, print QR cards and track unpaid bills per table.',
+  },
+  menu: {
+    title: 'Menu',
+    description: 'Organise categories, add dishes and update prices in real time.',
+  },
+  orders: {
+    title: 'Orders & waiter calls',
+    description: 'Run the kitchen queue and respond to guest requests instantly.',
+  },
+  sales: {
+    title: 'Sales & UTR verification',
+    description: 'Review payments and confirm direct UPI transfers.',
+  },
+  gateways: {
+    title: 'Payment gateways',
+    description: 'Connect direct UPI and Razorpay so guests can pay at the table.',
+  },
+  settings: {
+    title: 'Settings',
+    description: 'Restaurant profile, public link and subscription plan.',
+  },
+  domain: {
+    title: 'Custom domain',
+    description: 'Serve your QR menu from your own domain with SSL.',
+  },
+};
 
 const DIETARY_OPTIONS: { id: DietaryTag; label: string }[] = [
   { id: 'veg', label: 'Vegetarian' },
@@ -124,6 +173,8 @@ export function RestaurantDashboard({
   orders,
   waiterCalls,
   payments,
+  activePage,
+  onNavigatePage,
   onLogout,
   onUpdateSettings,
   onUpdatePaymentConfig,
@@ -133,6 +184,9 @@ export function RestaurantDashboard({
   onImportMenuItems,
   onUpdateMenuItem,
   onDeleteMenuItem,
+  onAddCategory,
+  onRenameCategory,
+  onDeleteCategory,
   onAddTable,
   onDeleteTable,
   onAdvanceOrderStatus,
@@ -140,7 +194,7 @@ export function RestaurantDashboard({
   onOpenStorefront,
   onPreviewCustomDomain,
 }: RestaurantDashboardProps) {
-  const [activeTab, setActiveTab] = useState<DashboardTab>('qr');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [baseUrl, setBaseUrl] = useState<string>(() => {
     if (typeof window !== 'undefined') {
       return window.location.origin;
@@ -161,6 +215,13 @@ export function RestaurantDashboard({
   const [dDesc, setDDesc] = useState('');
   const [dDietary, setDDietary] = useState<DietaryTag[]>([]);
   const [dAvailable, setDAvailable] = useState(true);
+
+  // Category manager
+  const [showCategoryModal, setShowCategoryModal] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [categoryMsg, setCategoryMsg] = useState('');
+  const [renamingCategory, setRenamingCategory] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
 
   // Add Table
   const [newTableLabel, setNewTableLabel] = useState('');
@@ -225,6 +286,19 @@ export function RestaurantDashboard({
   const openCallsCount = restCalls.filter((c) => c.status !== 'resolved').length;
   const activeOrdersCount = restOrders.filter((o) => o.status !== 'served').length;
 
+  const allCategories = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const name of restaurant.categories ?? []) {
+      if (name.trim()) names.set(name.toLowerCase(), name.trim());
+    }
+    for (const item of restaurant.menu) {
+      if (!names.has(item.category.toLowerCase())) {
+        names.set(item.category.toLowerCase(), item.category);
+      }
+    }
+    return Array.from(names.values());
+  }, [restaurant.categories, restaurant.menu]);
+
   const tableLimit = getTableLimit(restaurant.plan);
   const atTableLimit = tableLimit !== null && restaurant.tables.length >= tableLimit;
   const hasPaymentSetup =
@@ -240,13 +314,32 @@ export function RestaurantDashboard({
 
   const groupedMenu = useMemo(() => {
     const map = new Map<string, MenuItem[]>();
+    for (const category of restaurant.categories ?? []) {
+      if (category.trim() && !map.has(category)) map.set(category, []);
+    }
     for (const item of restaurant.menu) {
       const list = map.get(item.category) ?? [];
       list.push(item);
       map.set(item.category, list);
     }
     return Array.from(map.entries());
-  }, [restaurant.menu]);
+  }, [restaurant.menu, restaurant.categories]);
+
+  const todayKey = new Date().toDateString();
+  const todayOrders = restOrders.filter(
+    (o) => new Date(o.createdAt).toDateString() === todayKey
+  );
+  const todayRevenue = restPayments
+    .filter(
+      (p) =>
+        p.verificationStatus === 'verified' &&
+        new Date(p.paidAt).toDateString() === todayKey
+    )
+    .reduce((sum, p) => sum + p.total, 0);
+  const unpaidTablesCount = new Set(
+    restOrders.filter((o) => !o.paid).map((o) => o.tableId)
+  ).size;
+  const recentOrders = [...restOrders].slice(0, 6);
 
   const hostedPublicUrl = buildPublicStorefrontUrl(baseUrl, restaurant, undefined, false);
 
@@ -256,10 +349,10 @@ export function RestaurantDashboard({
     window.setTimeout(() => setCopiedLink(false), 2500);
   };
 
-  const openCreateDish = () => {
+  const openCreateDish = (category?: string) => {
     setEditingDish(null);
     setDName('');
-    setDCategory(groupedMenu[0]?.[0] ?? 'Mains');
+    setDCategory(category ?? allCategories[0] ?? groupedMenu[0]?.[0] ?? 'Mains');
     setDPrice('250');
     setDPrep('12');
     setDCalories('');
@@ -300,7 +393,52 @@ export function RestaurantDashboard({
     } else {
       onAddMenuItem(restaurant.id, payload);
     }
+    onAddCategory(restaurant.id, payload.category);
     setShowDishModal(false);
+  };
+
+  const handleAddCategorySubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = newCategoryName.trim().replace(/\s+/g, ' ');
+    if (!name) return;
+    if (allCategories.some((c) => c.toLowerCase() === name.toLowerCase())) {
+      setCategoryMsg(`“${name}” already exists.`);
+      return;
+    }
+    onAddCategory(restaurant.id, name);
+    setNewCategoryName('');
+    setCategoryMsg(`Category “${name}” added.`);
+    window.setTimeout(() => setCategoryMsg(''), 3000);
+  };
+
+  const handleRenameCategory = (oldName: string) => {
+    const name = renameValue.trim().replace(/\s+/g, ' ');
+    if (!name) return;
+    if (
+      name.toLowerCase() !== oldName.toLowerCase() &&
+      allCategories.some((c) => c.toLowerCase() === name.toLowerCase())
+    ) {
+      setCategoryMsg(`“${name}” already exists.`);
+      return;
+    }
+    onRenameCategory(restaurant.id, oldName, name);
+    setRenamingCategory(null);
+    setRenameValue('');
+    setCategoryMsg(`Renamed to “${name}”.`);
+    window.setTimeout(() => setCategoryMsg(''), 3000);
+  };
+
+  const handleDeleteCategory = (name: string, itemCount: number) => {
+    if (itemCount > 0) {
+      setCategoryMsg(
+        `“${name}” still has ${itemCount} dish${itemCount === 1 ? '' : 'es'}. Move or delete them first.`
+      );
+      return;
+    }
+    if (!window.confirm(`Delete the empty category “${name}”?`)) return;
+    onDeleteCategory(restaurant.id, name);
+    setCategoryMsg(`Category “${name}” removed.`);
+    window.setTimeout(() => setCategoryMsg(''), 3000);
   };
 
   const handleAddTableSubmit = (e: React.FormEvent) => {
@@ -537,21 +675,253 @@ export function RestaurantDashboard({
     .filter((o) => !o.paid)
     .reduce((s, o) => s + o.subtotal + o.tax, 0);
 
-  return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
-      {restaurant.status === 'suspended' && (
-        <div
-          role="alert"
-          className="p-4 rounded-2xl bg-red-50 border border-red-200 flex items-center gap-3 text-sm text-red-900"
-        >
-          <AlertTriangle className="w-5 h-5 text-red-700 shrink-0" aria-hidden="true" />
-          <span>
-            This restaurant is currently marked <strong>Suspended</strong> by the Platform Admin.
-          </span>
-        </div>
-      )}
+  const navItems: {
+    id: DashboardPage;
+    label: string;
+    icon: typeof LayoutDashboard;
+    badge?: number;
+    tone?: 'danger' | 'warning';
+  }[] = [
+    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+    { id: 'tables', label: 'Tables & QRs', icon: QrCode, badge: restaurant.tables.length },
+    { id: 'menu', label: 'Menu', icon: UtensilsCrossed, badge: restaurant.menu.length },
+    {
+      id: 'orders',
+      label: 'Orders & calls',
+      icon: BellRing,
+      badge: activeOrdersCount + openCallsCount,
+      tone: 'danger',
+    },
+    {
+      id: 'sales',
+      label: 'Sales & UTR',
+      icon: Receipt,
+      badge: pendingUpiVerifications.length,
+      tone: 'warning',
+    },
+    { id: 'gateways', label: 'Payment gateways', icon: CreditCard },
+    { id: 'settings', label: 'Settings', icon: Settings },
+    { id: 'domain', label: 'Custom domain', icon: Globe },
+  ];
 
-      {showSetupGuide && (
+  const pageMeta = PAGE_META[activePage];
+
+  const sidebarContent = (
+    <>
+      <div className="flex items-center gap-2.5 px-2">
+        <div
+          className="w-10 h-10 rounded-xl text-white flex items-center justify-center font-black text-lg shrink-0"
+          style={{ backgroundColor: restaurant.accentColor }}
+        >
+          {restaurant.name.charAt(0).toUpperCase()}
+        </div>
+        <div className="min-w-0">
+          <div className="text-sm font-bold text-[#18181B] truncate">{restaurant.name}</div>
+          <div className="text-[11px] text-[#71717A] truncate">{restaurant.cuisineType}</div>
+        </div>
+      </div>
+
+      <div className="mt-3 px-2">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#FEF2F2] text-[#991B1B] border border-[#FECACA]">
+          <Sparkles className="w-3 h-3" aria-hidden="true" />
+          {PLAN_PRICING[restaurant.plan].name}
+        </span>
+      </div>
+
+      <nav className="mt-5 flex-1 space-y-1 overflow-y-auto" aria-label="Dashboard sections">
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = activePage === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                onNavigatePage(item.id);
+                setMobileNavOpen(false);
+              }}
+              aria-current={active ? 'page' : undefined}
+              className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-semibold transition-colors ${
+                active
+                  ? 'bg-[#18181B] text-white shadow-sm'
+                  : 'text-[#52525B] hover:bg-white hover:text-[#18181B]'
+              }`}
+            >
+              <Icon
+                className={`w-4 h-4 shrink-0 ${active ? 'text-white' : 'text-[#71717A]'}`}
+                aria-hidden="true"
+              />
+              <span className="flex-1 text-left">{item.label}</span>
+              {item.badge ? (
+                <span
+                  className={`min-w-5 px-1.5 py-0.5 rounded-full text-[10px] font-bold text-center ${
+                    active
+                      ? 'bg-white/20 text-white'
+                      : item.tone === 'danger'
+                      ? 'bg-[#DC2626] text-white'
+                      : item.tone === 'warning'
+                      ? 'bg-amber-500 text-white'
+                      : 'bg-[#F3F4F6] text-[#52525B]'
+                  }`}
+                >
+                  {item.badge}
+                </span>
+              ) : null}
+            </button>
+          );
+        })}
+      </nav>
+
+      <div className="mt-4 space-y-2 border-t border-[#F3D8D8] pt-4">
+        {restaurant.plan === 'starter' && (
+          <button
+            type="button"
+            onClick={() => onNavigatePage('settings')}
+            className="w-full text-left rounded-xl bg-gradient-to-br from-[#18181B] to-zinc-800 text-white px-3.5 py-3 hover:from-zinc-800 hover:to-zinc-700 transition-colors"
+          >
+            <div className="flex items-center gap-1.5 text-xs font-bold">
+              <TrendingUp className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+              Upgrade to Pro Growth
+            </div>
+            <p className="text-[11px] text-zinc-400 mt-0.5">
+              Unlimited tables, priority support
+            </p>
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => onOpenStorefront(restaurant.slug)}
+          className="w-full inline-flex items-center gap-2 px-3 py-2.5 rounded-xl border border-[#F3D8D8] bg-white hover:bg-[#FEF2F2] text-xs font-semibold text-[#18181B]"
+        >
+          <ExternalLink className="w-3.5 h-3.5 text-[#DC2626]" aria-hidden="true" />
+          View live storefront
+        </button>
+        {!restaurant.isDemo && (
+          <button
+            type="button"
+            onClick={onLogout}
+            className="w-full inline-flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold text-[#52525B] hover:bg-white hover:text-[#18181B]"
+          >
+            <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+            Log out
+          </button>
+        )}
+      </div>
+    </>
+  );
+
+  return (
+    <div className="min-h-screen bg-[#F7F5F2]">
+      {/* Mobile top bar */}
+      <div className="md:hidden sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-[#F3D8D8] no-print">
+        <div className="px-4 h-14 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <div
+              className="w-8 h-8 rounded-lg text-white flex items-center justify-center font-black shrink-0"
+              style={{ backgroundColor: restaurant.accentColor }}
+            >
+              {restaurant.name.charAt(0).toUpperCase()}
+            </div>
+            <div className="min-w-0">
+              <div className="text-sm font-bold text-[#18181B] truncate">{restaurant.name}</div>
+              <div className="text-[10px] text-[#71717A] truncate">{pageMeta.title}</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(true)}
+            aria-label="Open dashboard menu"
+            className="p-2 rounded-lg border border-[#F3D8D8] text-[#18181B] hover:bg-[#FEF2F2]"
+          >
+            <MenuIcon className="w-5 h-5" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      <div className="md:flex md:min-h-screen">
+        {/* Desktop sidebar */}
+        <aside className="hidden md:flex md:w-60 xl:w-72 shrink-0 flex-col sticky top-0 h-screen bg-[#FFFDFB] border-r border-[#F3D8D8] p-4 no-print">
+          {sidebarContent}
+        </aside>
+
+        {/* Mobile drawer */}
+        {mobileNavOpen && (
+          <div className="md:hidden fixed inset-0 z-50 no-print">
+            <div
+              className="absolute inset-0 bg-[#18181B]/50 backdrop-blur-[2px]"
+              onClick={() => setMobileNavOpen(false)}
+              aria-hidden="true"
+            />
+            <div className="absolute inset-y-0 left-0 w-[280px] bg-[#FFFDFB] border-r border-[#F3D8D8] p-4 flex flex-col animate-in slide-in-from-left">
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(false)}
+                aria-label="Close dashboard menu"
+                className="self-end p-1.5 rounded-lg text-[#71717A] hover:bg-[#FEF2F2] mb-2"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+              {sidebarContent}
+            </div>
+          </div>
+        )}
+
+        <div className="flex-1 min-w-0">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+            {restaurant.status === 'suspended' && (
+              <div
+                role="alert"
+                className="p-4 rounded-2xl bg-red-50 border border-red-200 flex items-center gap-3 text-sm text-red-900"
+              >
+                <AlertTriangle className="w-5 h-5 text-red-700 shrink-0" aria-hidden="true" />
+                <span>
+                  This restaurant is currently marked <strong>Suspended</strong> by the Platform Admin.
+                </span>
+              </div>
+            )}
+
+            {/* Page header */}
+            <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[#A1A1AA]">
+                  Dashboard / {pageMeta.title}
+                </div>
+                <h1 className="text-2xl sm:text-3xl font-extrabold text-[#18181B] mt-0.5">
+                  {pageMeta.title}
+                </h1>
+                <p className="text-sm text-[#52525B] mt-1">{pageMeta.description}</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onOpenStorefront(restaurant.slug)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                  Storefront
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyLink}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#F3D8D8] bg-white hover:bg-[#FEF2F2] text-xs font-semibold text-[#18181B]"
+                >
+                  {copiedLink ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                      Copy link
+                    </>
+                  )}
+                </button>
+              </div>
+            </header>
+
+
+      {activePage === 'overview' && showSetupGuide && (
         <section className="rounded-2xl border border-[#FECACA] bg-gradient-to-br from-[#FFF7F7] to-white p-5 shadow-sm">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-start gap-3">
@@ -611,7 +981,7 @@ export function RestaurantDashboard({
               <button
                 key={step.label}
                 type="button"
-                onClick={() => setActiveTab(step.tab)}
+                onClick={() => onNavigatePage(step.tab)}
                 className={`text-left rounded-xl border p-3 transition-colors ${
                   step.done
                     ? 'border-emerald-200 bg-emerald-50/60 hover:bg-emerald-50'
@@ -633,214 +1003,190 @@ export function RestaurantDashboard({
         </section>
       )}
 
-      {/* Owner Header */}
-      <section className="bg-white border border-[#F3D8D8] rounded-2xl p-5 shadow-sm space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span
-                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold text-white"
-                style={{ backgroundColor: restaurant.accentColor }}
-              >
-                <Store className="w-3.5 h-3.5" aria-hidden="true" />
-                {restaurant.cuisineType}
-              </span>
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#FEF2F2] text-[#991B1B] border border-[#FECACA]">
-                {PLAN_PRICING[restaurant.plan].name}
-              </span>
-              <span className="text-xs text-[#52525B]">
-                Owner: <strong>{restaurant.ownerName}</strong> ({restaurant.ownerEmail})
-              </span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-[#18181B]">
-              {restaurant.name}
-            </h1>
-            <p className="text-sm text-[#52525B]">{restaurant.tagline}</p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onOpenStorefront(restaurant.slug)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs sm:text-sm font-semibold transition-colors"
-            >
-              <ExternalLink className="w-4 h-4" aria-hidden="true" />
-              View Live Storefront
-            </button>
-            {!restaurant.isDemo && (
-              <button
-                type="button"
-                onClick={onLogout}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[#F3D8D8] bg-white hover:bg-[#FEF2F2] text-xs sm:text-sm font-semibold text-[#52525B] hover:text-[#18181B] transition-colors"
-              >
-                <LogOut className="w-4 h-4" aria-hidden="true" />
-                Log Out
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Shareable Link & Domain Bar */}
-        <div className="p-3.5 rounded-xl bg-[#FFFDFB] border border-[#F3D8D8] flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3 text-xs">
-            <div className="inline-flex items-center gap-1.5 font-semibold text-[#18181B]">
-              <Link2 className="w-4 h-4 text-[#DC2626]" aria-hidden="true" />
-              <span>Storefront Link:</span>
-              <code className="px-2 py-0.5 rounded bg-white border border-[#F3D8D8] font-mono text-[#991B1B]">
-                /r/{restaurant.slug}
-              </code>
-            </div>
-
-            {restaurant.customDomain.domain && (
-              <div className="inline-flex items-center gap-1.5 font-semibold text-[#18181B]">
-                <Globe className="w-4 h-4 text-emerald-700" aria-hidden="true" />
-                <code className="px-2 py-0.5 rounded bg-white border border-[#F3D8D8] font-mono">
-                  {restaurant.customDomain.domain}
-                </code>
-                <span
-                  className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                    restaurant.customDomain.status === 'verified'
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : 'bg-amber-100 text-amber-900'
-                  }`}
+      {/* PAGE: OVERVIEW */}
+      {activePage === 'overview' && (
+        <div className="space-y-6">
+          <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            {[
+              {
+                label: "Today's revenue",
+                value: formatMoney(todayRevenue, restaurant.currency),
+                hint: `${restPayments.filter((p) => p.verificationStatus === 'pending_verification').length} UTR pending`,
+                icon: Receipt,
+              },
+              {
+                label: 'Orders today',
+                value: String(todayOrders.length),
+                hint: `${activeOrdersCount} active in kitchen`,
+                icon: UtensilsCrossed,
+              },
+              {
+                label: 'Open tables',
+                value: String(unpaidTablesCount),
+                hint: `${formatMoney(unpaidTotalAllTables, restaurant.currency)} unpaid`,
+                icon: Store,
+              },
+              {
+                label: 'Waiter calls',
+                value: String(openCallsCount),
+                hint: openCallsCount > 0 ? 'Needs attention' : 'All clear',
+                icon: BellRing,
+              },
+            ].map((stat) => {
+              const Icon = stat.icon;
+              return (
+                <div
+                  key={stat.label}
+                  className="bg-white border border-[#F3D8D8] rounded-2xl p-4 shadow-sm"
                 >
-                  {restaurant.customDomain.status === 'verified' ? 'SSL Active' : 'Pending DNS'}
-                </span>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="text-xs font-semibold text-[#71717A]">{stat.label}</div>
+                    <span className="p-1.5 rounded-lg bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA]">
+                      <Icon className="w-4 h-4" aria-hidden="true" />
+                    </span>
+                  </div>
+                  <div className="mt-2 text-2xl font-extrabold text-[#18181B]">{stat.value}</div>
+                  <div className="text-[11px] text-[#71717A] mt-0.5">{stat.hint}</div>
+                </div>
+              );
+            })}
+          </section>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <section className="lg:col-span-7 bg-white border border-[#F3D8D8] rounded-2xl shadow-sm overflow-hidden">
+              <div className="px-5 py-4 border-b border-[#F3D8D8] flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-lg font-bold text-[#18181B]">Recent orders</h2>
+                  <p className="text-xs text-[#71717A]">Latest rounds across all tables.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigatePage('orders')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#DC2626] hover:text-[#B91C1C]"
+                >
+                  View all <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
               </div>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={handleCopyLink}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#F3D8D8] bg-white hover:bg-[#FEF2F2] text-xs font-semibold text-[#18181B]"
-            >
-              {copiedLink ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
-                  Copied Link
-                </>
+              {recentOrders.length === 0 ? (
+                <div className="p-8 text-center text-sm text-[#71717A]">
+                  No orders yet. Open a table QR and place a test order.
+                </div>
               ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                  Copy Link
-                </>
+                <ul className="divide-y divide-[#F3D8D8]">
+                  {recentOrders.map((order) => (
+                    <li key={order.id} className="px-5 py-3 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-[#18181B] truncate">
+                          {order.tableLabel}
+                          <span className="text-[#A1A1AA] font-normal">
+                            {' '}
+                            · {order.items.reduce((s, i) => s + i.quantity, 0)} items
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-[#71717A]">
+                          {formatRelativeTime(order.createdAt)}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold capitalize border ${
+                            NEXT_ORDER_STATUS[order.status].badge
+                          }`}
+                        >
+                          {order.status}
+                        </span>
+                        <span className="text-sm font-bold text-[#18181B]">
+                          {formatMoney(order.subtotal + order.tax, restaurant.currency)}
+                        </span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
               )}
-            </button>
+            </section>
+
+            <div className="lg:col-span-5 space-y-6">
+              <section className="bg-white border border-[#F3D8D8] rounded-2xl p-5 shadow-sm">
+                <h2 className="text-lg font-bold text-[#18181B]">Quick actions</h2>
+                <p className="text-xs text-[#71717A] mb-3">Jump straight to the task you need.</p>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { label: 'Add a dish', page: 'menu' as DashboardPage, icon: Plus },
+                    { label: 'Add a table', page: 'tables' as DashboardPage, icon: QrCode },
+                    { label: 'Payment setup', page: 'gateways' as DashboardPage, icon: CreditCard },
+                    { label: 'Verify UTRs', page: 'sales' as DashboardPage, icon: Receipt },
+                    { label: 'Custom domain', page: 'domain' as DashboardPage, icon: Globe },
+                    { label: 'Settings', page: 'settings' as DashboardPage, icon: Settings },
+                  ].map((action) => {
+                    const Icon = action.icon;
+                    return (
+                      <button
+                        key={action.label}
+                        type="button"
+                        onClick={() => onNavigatePage(action.page)}
+                        className="flex items-center gap-2 px-3 py-2.5 rounded-xl border border-[#F3D8D8] bg-[#FFFDFB] hover:bg-[#FEF2F2] text-xs font-semibold text-[#18181B] text-left"
+                      >
+                        <Icon className="w-3.5 h-3.5 text-[#DC2626]" aria-hidden="true" />
+                        {action.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              <section className="bg-white border border-[#F3D8D8] rounded-2xl p-5 shadow-sm">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <h2 className="text-lg font-bold text-[#18181B]">Floor activity</h2>
+                  <button
+                    type="button"
+                    onClick={() => onNavigatePage('orders')}
+                    className="text-xs font-semibold text-[#DC2626] hover:text-[#B91C1C]"
+                  >
+                    Open queue
+                  </button>
+                </div>
+                {openCallsCount === 0 && unpaidTablesCount === 0 ? (
+                  <p className="text-sm text-[#71717A] py-2">
+                    Everything is under control right now.
+                  </p>
+                ) : (
+                  <ul className="space-y-2 text-sm">
+                    {unpaidTablesCount > 0 && (
+                      <li className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#FFFDFB] border border-[#F3D8D8]">
+                        <span className="inline-flex items-center gap-2 text-[#18181B]">
+                          <Store className="w-4 h-4 text-[#DC2626]" aria-hidden="true" />
+                          {unpaidTablesCount} table{unpaidTablesCount === 1 ? '' : 's'} with open bills
+                        </span>
+                        <span className="text-xs font-bold">
+                          {formatMoney(unpaidTotalAllTables, restaurant.currency)}
+                        </span>
+                      </li>
+                    )}
+                    {openCallsCount > 0 && (
+                      <li className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200">
+                        <span className="inline-flex items-center gap-2 text-amber-900">
+                          <BellRing className="w-4 h-4" aria-hidden="true" />
+                          {openCallsCount} waiter request{openCallsCount === 1 ? '' : 's'} waiting
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onNavigatePage('orders')}
+                          className="text-xs font-bold text-amber-900 underline"
+                        >
+                          Respond
+                        </button>
+                      </li>
+                    )}
+                  </ul>
+                )}
+              </section>
+            </div>
           </div>
         </div>
-
-        {/* Navigation Tabs */}
-        <div
-          role="tablist"
-          aria-label="Restaurant dashboard sections"
-          className="pt-2 border-t border-[#F3D8D8] flex flex-wrap gap-2"
-        >
-          <button
-            role="tab"
-            type="button"
-            aria-selected={activeTab === 'qr'}
-            onClick={() => setActiveTab('qr')}
-            className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-colors ${
-              activeTab === 'qr'
-                ? 'bg-[#DC2626] text-white shadow-sm'
-                : 'bg-[#FEF2F2] text-[#18181B] hover:bg-[#FECACA]/60'
-            }`}
-          >
-            <QrCode className="w-4 h-4" aria-hidden="true" />
-            Tables &amp; QRs ({restaurant.tables.length})
-          </button>
-
-          <button
-            role="tab"
-            type="button"
-            aria-selected={activeTab === 'menu'}
-            onClick={() => setActiveTab('menu')}
-            className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-colors ${
-              activeTab === 'menu'
-                ? 'bg-[#DC2626] text-white shadow-sm'
-                : 'bg-[#FEF2F2] text-[#18181B] hover:bg-[#FECACA]/60'
-            }`}
-          >
-            <UtensilsCrossed className="w-4 h-4" aria-hidden="true" />
-            Menu ({restaurant.menu.length})
-          </button>
-
-          <button
-            role="tab"
-            type="button"
-            aria-selected={activeTab === 'live'}
-            onClick={() => setActiveTab('live')}
-            className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-colors ${
-              activeTab === 'live'
-                ? 'bg-[#DC2626] text-white shadow-sm'
-                : 'bg-[#FEF2F2] text-[#18181B] hover:bg-[#FECACA]/60'
-            }`}
-          >
-            <BellRing className="w-4 h-4" aria-hidden="true" />
-            Orders &amp; Waiter Calls
-            {(activeOrdersCount > 0 || openCallsCount > 0) && (
-              <span className="px-1.5 py-0.5 text-[11px] font-bold rounded-full bg-[#DC2626] text-white">
-                {activeOrdersCount + openCallsCount}
-              </span>
-            )}
-          </button>
-
-          <button
-            role="tab"
-            type="button"
-            aria-selected={activeTab === 'payments'}
-            onClick={() => setActiveTab('payments')}
-            className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-colors ${
-              activeTab === 'payments'
-                ? 'bg-[#DC2626] text-white shadow-sm'
-                : 'bg-[#FEF2F2] text-[#18181B] hover:bg-[#FECACA]/60'
-            }`}
-          >
-            <Receipt className="w-4 h-4" aria-hidden="true" />
-            Sales &amp; UTR Verify
-            {pendingUpiVerifications.length > 0 && (
-              <span className="px-1.5 py-0.5 text-[11px] font-bold rounded-full bg-amber-500 text-white">
-                {pendingUpiVerifications.length}
-              </span>
-            )}
-          </button>
-
-          <button
-            role="tab"
-            type="button"
-            aria-selected={activeTab === 'gateways'}
-            onClick={() => setActiveTab('gateways')}
-            className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-colors ${
-              activeTab === 'gateways'
-                ? 'bg-[#DC2626] text-white shadow-sm'
-                : 'bg-[#FEF2F2] text-[#18181B] hover:bg-[#FECACA]/60'
-            }`}
-          >
-            <CreditCard className="w-4 h-4" aria-hidden="true" />
-            Payment Gateways
-          </button>
-
-          <button
-            role="tab"
-            type="button"
-            aria-selected={activeTab === 'domain'}
-            onClick={() => setActiveTab('domain')}
-            className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-colors ${
-              activeTab === 'domain'
-                ? 'bg-[#DC2626] text-white shadow-sm'
-                : 'bg-[#FEF2F2] text-[#18181B] hover:bg-[#FECACA]/60'
-            }`}
-          >
-            <Globe className="w-4 h-4" aria-hidden="true" />
-            Links &amp; Custom Domain
-          </button>
-        </div>
-      </section>
+      )}
 
       {/* TAB 1: TABLES & QR CODES */}
-      {activeTab === 'qr' && (
+      {activePage === 'tables' && (
         <section className="space-y-5">
           <div className="bg-white border border-[#F3D8D8] rounded-2xl p-5 shadow-sm grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
             <div className="lg:col-span-5 space-y-2">
@@ -993,7 +1339,7 @@ export function RestaurantDashboard({
       )}
 
       {/* TAB 2: MENU BUILDER */}
-      {activeTab === 'menu' && (
+      {activePage === 'menu' && (
         <section className="space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-[#F3D8D8] rounded-2xl p-5 shadow-sm">
             <div>
@@ -1018,7 +1364,20 @@ export function RestaurantDashboard({
               </button>
               <button
                 type="button"
-                onClick={openCreateDish}
+                onClick={() => {
+                  setShowCategoryModal(true);
+                  setCategoryMsg('');
+                  setNewCategoryName('');
+                  setRenamingCategory(null);
+                }}
+                className="whitespace-nowrap inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-[#F3D8D8] bg-white hover:bg-[#FEF2F2] text-[#18181B] text-sm font-semibold transition-colors"
+              >
+                <Tag className="w-4 h-4 text-[#DC2626]" aria-hidden="true" />
+                Categories
+              </button>
+              <button
+                type="button"
+                onClick={() => openCreateDish()}
                 className="whitespace-nowrap inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-sm font-semibold transition-colors shadow-sm"
               >
                 <Plus className="w-4 h-4" aria-hidden="true" />
@@ -1052,7 +1411,7 @@ export function RestaurantDashboard({
                 </button>
                 <button
                   type="button"
-                  onClick={openCreateDish}
+                  onClick={() => openCreateDish()}
                   className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-sm font-semibold"
                 >
                   <Plus className="w-4 h-4" aria-hidden="true" />
@@ -1070,8 +1429,31 @@ export function RestaurantDashboard({
                     </span>
                     <h3 className="text-lg font-bold text-[#18181B]">{category}</h3>
                     <span className="text-xs text-[#52525B]">({items.length})</span>
+                    <button
+                      type="button"
+                      onClick={() => openCreateDish(category)}
+                      className="ml-auto inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#F3D8D8] bg-white hover:bg-[#FEF2F2] text-xs font-semibold text-[#18181B]"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-[#DC2626]" aria-hidden="true" />
+                      Add dish
+                    </button>
                   </div>
 
+                  {items.length === 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => openCreateDish(category)}
+                      className="w-full rounded-2xl border border-dashed border-[#FECACA] bg-[#FFFDFB] p-6 text-center hover:bg-[#FEF2F2] transition-colors"
+                    >
+                      <FolderPlus className="w-6 h-6 mx-auto text-[#DC2626]" aria-hidden="true" />
+                      <div className="mt-1.5 text-sm font-semibold text-[#18181B]">
+                        No dishes in {category} yet
+                      </div>
+                      <div className="text-xs text-[#71717A]">
+                        Add the first dish to publish this category.
+                      </div>
+                    </button>
+                  ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {items.map((item) => (
                       <div
@@ -1148,6 +1530,7 @@ export function RestaurantDashboard({
                       </div>
                     ))}
                   </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -1156,7 +1539,7 @@ export function RestaurantDashboard({
       )}
 
       {/* TAB 3: LIVE ORDERS & WAITER CALLS */}
-      {activeTab === 'live' && (
+      {activePage === 'orders' && (
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-5 space-y-4">
             <div className="flex items-center justify-between">
@@ -1346,7 +1729,7 @@ export function RestaurantDashboard({
       )}
 
       {/* TAB 4: SALES & PENDING UPI UTR VERIFICATIONS */}
-      {activeTab === 'payments' && (
+      {activePage === 'sales' && (
         <section className="space-y-5">
           {pendingUpiVerifications.length > 0 && (
             <div className="bg-amber-50 border border-amber-300 rounded-2xl p-5 space-y-3">
@@ -1504,7 +1887,7 @@ export function RestaurantDashboard({
       )}
 
       {/* TAB 5: SELF-SERVE PAYMENT GATEWAYS (FREE UPI + RAZORPAY) */}
-      {activeTab === 'gateways' && (
+      {activePage === 'gateways' && (
         <section className="space-y-5">
           {gatewaySavedMsg && (
             <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm font-semibold text-emerald-900 flex items-center gap-2">
@@ -1701,8 +2084,8 @@ export function RestaurantDashboard({
         </section>
       )}
 
-      {/* TAB 6: LINKS & CUSTOM DOMAIN */}
-      {activeTab === 'domain' && (
+      {/* PAGE: SETTINGS (PROFILE, LINK, PLAN) */}
+      {activePage === 'settings' && (
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {settingsSavedMsg && (
             <div className="lg:col-span-12 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm font-semibold text-emerald-900 flex items-center gap-2">
@@ -1713,7 +2096,7 @@ export function RestaurantDashboard({
 
           <form
             onSubmit={handleSaveSlugAndProfile}
-            className="lg:col-span-6 bg-white border border-[#F3D8D8] rounded-2xl p-5 shadow-sm space-y-4"
+            className="lg:col-span-8 lg:col-start-3 bg-white border border-[#F3D8D8] rounded-2xl p-5 shadow-sm space-y-4"
           >
             <div className="flex items-center gap-2">
               <Link2 className="w-5 h-5 text-[#DC2626]" aria-hidden="true" />
@@ -1792,10 +2175,22 @@ export function RestaurantDashboard({
               Save Link &amp; Profile
             </button>
           </form>
+        </section>
+      )}
+
+      {/* PAGE: CUSTOM DOMAIN */}
+      {activePage === 'domain' && (
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {settingsSavedMsg && (
+            <div className="lg:col-span-12 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm font-semibold text-emerald-900 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-700" aria-hidden="true" />
+              {settingsSavedMsg}
+            </div>
+          )}
 
           <form
             onSubmit={handleSaveDomain}
-            className="lg:col-span-6 bg-white border border-[#F3D8D8] rounded-2xl p-5 shadow-sm space-y-4"
+            className="lg:col-span-8 lg:col-start-3 bg-white border border-[#F3D8D8] rounded-2xl p-5 shadow-sm space-y-4"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -1885,6 +2280,10 @@ export function RestaurantDashboard({
         </section>
       )}
 
+          </div>
+        </div>
+      </div>
+
       {/* MODAL: ADD / EDIT MENU ITEM */}
       <Modal
         open={showDishModal}
@@ -1922,12 +2321,13 @@ export function RestaurantDashboard({
                 className="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#F3D8D8] text-sm"
               />
               <datalist id="category-suggestions">
-                <option value="Starters" />
-                <option value="Mains" />
-                <option value="Wood-Fired Pizza" />
-                <option value="Drinks" />
-                <option value="Desserts" />
+                {allCategories.map((category) => (
+                  <option key={category} value={category} />
+                ))}
               </datalist>
+              <p className="mt-1 text-[11px] text-[#71717A]">
+                Pick an existing category or type a new name to create one.
+              </p>
             </div>
           </div>
 
@@ -2049,7 +2449,130 @@ export function RestaurantDashboard({
         </form>
       </Modal>
 
-      {/* MODAL: PDF / PASTED MENU IMPORT */}
+      {/* MODAL: MENU CATEGORIES */}
+      <Modal
+        open={showCategoryModal}
+        onClose={() => {
+          setShowCategoryModal(false);
+          setCategoryMsg('');
+          setRenamingCategory(null);
+        }}
+        title="Menu categories"
+        subtitle="Add, rename or remove categories. Dishes stay attached to their category."
+      >
+        <div className="space-y-4">
+          <form onSubmit={handleAddCategorySubmit} className="flex items-end gap-2">
+            <div className="flex-1">
+              <label htmlFor="new-category" className="block text-xs font-bold text-[#18181B]">
+                New category
+              </label>
+              <input
+                id="new-category"
+                type="text"
+                required
+                value={newCategoryName}
+                onChange={(e) => setNewCategoryName(e.target.value)}
+                placeholder="e.g. Wood-Fired Pizza"
+                className="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#F3D8D8] text-sm"
+              />
+            </div>
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-sm font-semibold"
+            >
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              Add
+            </button>
+          </form>
+
+          {categoryMsg && (
+            <div className="p-3 rounded-xl bg-[#FFF7ED] border border-amber-200 text-xs font-semibold text-amber-900">
+              {categoryMsg}
+            </div>
+          )}
+
+          <ul className="divide-y divide-[#F3D8D8] border border-[#F3D8D8] rounded-xl overflow-hidden">
+            {allCategories.length === 0 && (
+              <li className="p-4 text-sm text-[#71717A]">No categories yet.</li>
+            )}
+            {allCategories.map((category) => {
+              const itemCount = restaurant.menu.filter(
+                (item) => item.category === category
+              ).length;
+              const renaming = renamingCategory === category;
+              return (
+                <li key={category} className="px-3 py-2.5 flex items-center gap-2 bg-white">
+                  <CategoryIcon category={category} className="w-4 h-4 text-[#DC2626] shrink-0" />
+                  {renaming ? (
+                    <form
+                      className="flex-1 flex items-center gap-2"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        handleRenameCategory(category);
+                      }}
+                    >
+                      <input
+                        autoFocus
+                        value={renameValue}
+                        onChange={(e) => setRenameValue(e.target.value)}
+                        aria-label={`Rename ${category}`}
+                        className="flex-1 px-2.5 py-1.5 rounded-lg border border-[#F3D8D8] text-sm"
+                      />
+                      <button
+                        type="submit"
+                        className="px-2.5 py-1.5 rounded-lg bg-[#18181B] text-white text-xs font-semibold"
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRenamingCategory(null)}
+                        className="px-2 py-1.5 text-xs font-semibold text-[#71717A]"
+                      >
+                        Cancel
+                      </button>
+                    </form>
+                  ) : (
+                    <>
+                      <span className="flex-1 text-sm font-semibold text-[#18181B]">
+                        {category}
+                      </span>
+                      <span className="text-[11px] text-[#71717A] mr-1">
+                        {itemCount} dish{itemCount === 1 ? '' : 'es'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRenamingCategory(category);
+                          setRenameValue(category);
+                        }}
+                        aria-label={`Rename ${category}`}
+                        className="p-1.5 rounded-lg text-[#52525B] hover:bg-[#FEF2F2] hover:text-[#18181B]"
+                      >
+                        <PencilLine className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteCategory(category, itemCount)}
+                        aria-label={`Delete ${category}`}
+                        className="p-1.5 rounded-lg text-[#52525B] hover:bg-[#FEF2F2] hover:text-[#DC2626]"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+
+          <p className="text-[11px] text-[#71717A]">
+            Categories with dishes cannot be deleted until you move or delete those dishes.
+            Removing a dish from this list is not possible while it is in use.
+          </p>
+        </div>
+      </Modal>
+
       <Modal
         open={showImportModal}
         onClose={() => {

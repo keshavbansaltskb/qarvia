@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Play, Sparkles, Store, UserPlus, X } from 'lucide-react';
-import type { AppRoute, PlanTier } from './types';
+import type { AppRoute, DashboardPage, PlanTier } from './types';
+import { DASHBOARD_PAGES } from './types';
 import { useRestaurantStore } from './store/useRestaurantStore';
 import { getAdminLoginUrl, isAdminHostname, parseAdminSection } from './utils/admin';
 import { BrandLogo } from './components/BrandLogo';
@@ -45,9 +46,11 @@ function parseLocationRoute(): AppRoute {
     };
   }
   if (parts[0] === 'dashboard') {
+    const page = parts[2] as DashboardPage | undefined;
     return {
       view: 'dashboard',
       slug: parts[1] ? decodeURIComponent(parts[1]) : undefined,
+      page: page && DASHBOARD_PAGES.includes(page) ? page : undefined,
     };
   }
   if ((parts[0] === 'r' || parts[0] === 'menu') && parts[1]) {
@@ -80,7 +83,9 @@ function routeToPath(next: AppRoute): string {
       : '/admin';
   }
   if (next.view === 'dashboard') {
-    return next.slug ? `/dashboard/${encodeURIComponent(next.slug)}` : '/dashboard';
+    if (!next.slug) return '/dashboard';
+    const base = `/dashboard/${encodeURIComponent(next.slug)}`;
+    return next.page && next.page !== 'overview' ? `${base}/${next.page}` : base;
   }
   if (next.view === 'storefront') {
     if (next.customDomain) {
@@ -202,7 +207,7 @@ export function App() {
   return (
     <div className="min-h-screen flex flex-col bg-[#FFFDFB] text-[#18181B]">
       {/* Show SaaS Platform Navbar ONLY on platform pages, NOT on customer QR storefronts or the admin console */}
-      {!isPublicStorefront && route.view !== 'super-admin' && (
+      {!isPublicStorefront && route.view !== 'super-admin' && route.view !== 'dashboard' && (
         <nav
           aria-label="Primary navigation"
           className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-[#F3D8D8] no-print"
@@ -256,11 +261,7 @@ export function App() {
                   onClick={() =>
                     navigate({ view: 'dashboard', slug: loggedInRestaurant.slug })
                   }
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
-                    route.view === 'dashboard'
-                      ? 'bg-[#18181B] text-white'
-                      : 'text-[#18181B] hover:bg-[#FEF2F2] border border-[#F3D8D8]'
-                  }`}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap text-[#18181B] hover:bg-[#FEF2F2] border border-[#F3D8D8]"
                 >
                   <Store className="w-4 h-4" aria-hidden="true" />
                   <span className="hidden sm:inline">{loggedInRestaurant.name}</span>
@@ -393,6 +394,14 @@ export function App() {
                 orders={store.orders}
                 waiterCalls={store.waiterCalls}
                 payments={store.payments}
+                activePage={route.view === 'dashboard' ? route.page ?? 'overview' : 'overview'}
+                onNavigatePage={(page) =>
+                  navigate({
+                    view: 'dashboard',
+                    slug: dashboardRestaurant.slug,
+                    page,
+                  })
+                }
                 onLogout={() => {
                   store.logoutOwner();
                   navigate({ view: 'auth', mode: 'login' });
@@ -405,6 +414,9 @@ export function App() {
                 onImportMenuItems={store.importMenuItems}
                 onUpdateMenuItem={store.updateMenuItem}
                 onDeleteMenuItem={store.deleteMenuItem}
+                onAddCategory={store.addCategory}
+                onRenameCategory={store.renameCategory}
+                onDeleteCategory={store.deleteCategory}
                 onAddTable={store.addTable}
                 onDeleteTable={store.deleteTable}
                 onAdvanceOrderStatus={store.advanceOrderStatus}
@@ -466,6 +478,7 @@ export function App() {
                   }
                   onPlaceOrder={store.placeOrder}
                   onCallWaiter={store.callWaiter}
+                  onCancelOrder={store.cancelOrder}
                   onCompletePayment={store.completeTablePayment}
                 />
               </div>

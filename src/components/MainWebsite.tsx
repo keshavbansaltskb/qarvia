@@ -902,7 +902,12 @@ export function MainWebsite({
         </div>
 
         <div className="py-4 border-t border-[#F3D8D8]/70 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-[#71717A]">
-          <span>© 2026 Qarvia. All rights reserved.</span>
+          <span className="text-center sm:text-left">
+            © 2026 Qarvia. All rights reserved. · Made by{" "}
+            <a href="https://keshavbansal.in" rel="author" className="font-medium text-[#3F3F46] hover:text-[#18181B] hover:underline">
+              Keshav Bansal
+            </a>
+          </span>
           <div className="flex items-center gap-4">
             <span className="inline-flex items-center gap-1">
               <ShieldCheck className="w-3 h-3" aria-hidden="true" />

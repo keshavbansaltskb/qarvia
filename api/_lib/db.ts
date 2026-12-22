@@ -2,6 +2,19 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 let cachedClient: SupabaseClient | null = null;
 
+/**
+ * Supabase shows its address with /rest/v1/ on some pages. The client adds that
+ * part itself, so only the first part of a pasted address is used.
+ */
+export function databaseUrl(value: string): string {
+  const trimmed = value.trim();
+  try {
+    return new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`).origin;
+  } catch {
+    return trimmed;
+  }
+}
+
 export function isDatabaseConfigured(): boolean {
   return Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
 }
@@ -10,8 +23,8 @@ export function getSupabaseAdmin(): SupabaseClient | null {
   if (!isDatabaseConfigured()) return null;
   if (!cachedClient) {
     cachedClient = createClient(
-      process.env.SUPABASE_URL!,
-      process.env.SUPABASE_SERVICE_ROLE_KEY!,
+      databaseUrl(process.env.SUPABASE_URL!),
+      process.env.SUPABASE_SERVICE_ROLE_KEY!.trim(),
       { auth: { persistSession: false } }
     );
   }

@@ -368,8 +368,26 @@ async function login(sb: SupabaseClient | null, req: ApiRequest, body: Json) {
   return { ok: true, adminToken: createAdminToken(email), email };
 }
 
+/** Only the admin sees this: what is wrong with the setup, and how to fix it. */
+async function explain(err: unknown): Promise<unknown> {
+  const sb = getSupabaseAdmin();
+  if (!sb) return err;
+  // A count has no body to read, so ask once more in a way that says why.
+  const { error } = await sb.from('restaurants').select('id').limit(1);
+  if (!error) return err;
+  console.error('[admin setup]', error);
+  if (isMissingSchema(error)) {
+    return new ApiError(503, 'The database has no tables yet. Run supabase/schema.sql in the Supabase SQL editor.', 'setup');
+  }
+  if (error.code === '42501' || /api key|jwt/i.test(error.message)) {
+    return new ApiError(503, 'Supabase refused the key. Set SUPABASE_SERVICE_ROLE_KEY in Vercel to the secret (service role) key, then redeploy.', 'setup');
+  }
+  return new ApiError(503, 'The database could not be reached. Check SUPABASE_URL in Vercel, and that the Supabase project is not paused.', 'setup');
+}
+
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   res.setHeader('Cache-Control', 'private, no-store');
+  let isAdmin = false;
   try {
     const sb = getSupabaseAdmin();
     const body = readBody(req);
@@ -380,6 +398,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     if (session?.kind !== 'admin') {
       throw new ApiError(401, 'Please sign in as an admin.', 'signed_out');
     }
+    isAdmin = true;
     if (!sb) {
       throw new ApiError(
         503,
@@ -410,6 +429,6 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         throw new ApiError(400, 'Unknown view.');
     }
   } catch (err) {
-    return sendError(res, err);
+    return sendError(res, err instanceof ApiError || !isAdmin ? err : await explain(err));
   }
 }

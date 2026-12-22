@@ -14,6 +14,10 @@ Add every value below in Vercel under **Settings > Environment Variables**, then
 3. From **Project Settings > API**, copy the project URL into `SUPABASE_URL` and
    the service role key into `SUPABASE_SERVICE_ROLE_KEY`.
 
+The URL looks like `https://abcd.supabase.co`. Newer projects call the service
+role key a **secret key** (`sb_secret_…`). The publishable or anon key does not
+work here.
+
 The service role key can read everything. It belongs only in Vercel. Row level
 security is on for every table and has no public policies, so the public key
 cannot read or write anything.

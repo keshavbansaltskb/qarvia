@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ApiRequest, ApiResponse } from '../api/_lib/http.js';
+import { databaseUrl } from '../api/_lib/db.js';
 import adminHandler from '../api/admin.js';
 import googleHandler from '../api/auth/google.js';
 import loginHandler from '../api/auth/owner-login.js';
@@ -672,5 +673,30 @@ describe('limits on guests and bad input', () => {
     await act('insert_order', { ...r.guest, items: [{ menuItemId: 'dish-0', quantity: 1 }] });
     const patch = { tables: [{ id: 't-2', label: 'Table 2', seats: 2 }] };
     expect((await act('update_restaurant', { patch }, r.token)).status).toBe(409);
+  });
+});
+
+describe('database setup', () => {
+  it('accepts the address however Supabase shows it', () => {
+    for (const value of ['https://abc.supabase.co', ' https://abc.supabase.co/rest/v1/ ', 'abc.supabase.co/']) {
+      expect(databaseUrl(value)).toBe('https://abc.supabase.co');
+    }
+  });
+
+  it('tells only the admin that the tables are missing', async () => {
+    const login = await call(adminHandler, {
+      method: 'POST',
+      body: { action: 'login', email: 'boss@example.com', password: 'local-admin-pass' },
+    });
+    await db.pg.exec('alter table public.restaurants rename to restaurants_away');
+    try {
+      const admin = await call(adminHandler, { url: '/api/admin?view=overview', token: login.body.adminToken });
+      expect([admin.status, admin.body.code]).toEqual([503, 'setup']);
+      expect(admin.body.error).toContain('schema.sql');
+      const guest = await call(guestHandler, { url: '/api/guest/table?slug=anything' });
+      expect(guest.body.error).not.toContain('schema');
+    } finally {
+      await db.pg.exec('alter table public.restaurants_away rename to restaurants');
+    }
   });
 });

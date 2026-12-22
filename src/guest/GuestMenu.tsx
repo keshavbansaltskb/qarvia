@@ -360,11 +360,14 @@ export function GuestMenu({ view, actions, onExit }: GuestMenuProps) {
           </section>
         ))}
 
-        <footer className="mt-14 flex justify-center">
+        <footer className="mt-14 flex flex-wrap items-center justify-center gap-x-5">
           <button type="button" onClick={onExit} className="m-hint inline-flex min-h-11 items-center gap-2">
             <BrandLogo className="h-5 w-5" />
             Powered by Qarvia
           </button>
+          <a href="/privacy" target="_blank" rel="noreferrer" className="m-hint inline-flex min-h-11 items-center underline underline-offset-4">
+            Privacy
+          </a>
         </footer>
       </main>
 

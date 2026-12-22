@@ -344,6 +344,12 @@ export function AuthPortal({
           <button type="submit" className="m-btn w-full" disabled={busy}>
             {busy ? 'One moment…' : action}
           </button>
+          {mode === 'signup' && (
+            <p className="text-sm text-slate">
+              By creating an account you agree to the <a href="/terms" target="_blank" rel="noreferrer" className="font-semibold underline underline-offset-4">Terms of Service</a> and the{' '}
+              <a href="/privacy" target="_blank" rel="noreferrer" className="font-semibold underline underline-offset-4">Privacy Policy</a>.
+            </p>
+          )}
         </form>
 
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-sm">

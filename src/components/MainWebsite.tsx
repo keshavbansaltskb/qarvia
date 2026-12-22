@@ -4,7 +4,7 @@ import { generateTemplateMenu } from '../data/menuTemplates';
 import { FREE, limitsFor, PLAN_NAMES, PLAN_PRICES } from '../data/plans';
 import { MENU_DESIGNS, useDesignFonts, type MenuDesign } from '../guest/designs';
 import { MenuPreview } from '../guest/MenuPreview';
-import type { PlanTier } from '../types';
+import type { LegalDoc, PlanTier } from '../types';
 import { openUpgrade } from '../utils/upgrade';
 import { BrandLogo } from './BrandLogo';
 import { ComingSoonTag } from './Locked';
@@ -15,6 +15,7 @@ interface MainWebsiteProps {
   onLogin: () => void;
   onTryDemo: () => void;
   onAdmin: () => void;
+  onLegal: (doc: LegalDoc) => void;
 }
 
 const STEPS = [
@@ -87,7 +88,7 @@ const PLANS: { tier: PlanTier; features: string[] }[] = [
   { tier: 'enterprise', features: ['Everything in Pro Growth', 'The menu on your own domain name'] },
 ];
 
-export function MainWebsite({ ownName, onStart, onLogin, onTryDemo, onAdmin }: MainWebsiteProps) {
+export function MainWebsite({ ownName, onStart, onLogin, onTryDemo, onAdmin, onLegal }: MainWebsiteProps) {
   const [design, setDesign] = useState<MenuDesign>(MENU_DESIGNS.find((d) => d.id === 'courtyard')!);
   useDesignFonts([design]);
   const sample = useMemo(
@@ -254,6 +255,28 @@ export function MainWebsite({ ownName, onStart, onLogin, onTryDemo, onAdmin }: M
                 <button type="button" onClick={onStart} className="min-h-10 hover:text-ember">{start}</button>
                 <button type="button" onClick={onLogin} className="min-h-10 hover:text-ember">Log in</button>
                 <button type="button" onClick={onTryDemo} className="min-h-10 hover:text-ember">Demo</button>
+                <a
+                  href="/privacy"
+                  className="flex min-h-10 items-center hover:text-ember"
+                  onClick={(event) => {
+                    if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+                    event.preventDefault();
+                    onLegal('privacy');
+                  }}
+                >
+                  Privacy Policy
+                </a>
+                <a
+                  href="/terms"
+                  className="flex min-h-10 items-center hover:text-ember"
+                  onClick={(event) => {
+                    if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+                    event.preventDefault();
+                    onLegal('terms');
+                  }}
+                >
+                  Terms of Service
+                </a>
               </div>
               <div className="flex flex-col items-start">
                 <a href="https://wa.me/919358391857" target="_blank" rel="noreferrer" className="flex min-h-10 items-center gap-2 hover:text-ember">

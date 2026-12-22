@@ -194,8 +194,11 @@ export const DASHBOARD_PAGES: DashboardPage[] = [
   'domain',
 ];
 
+export type LegalDoc = 'privacy' | 'terms';
+
 export type AppRoute =
   | { view: 'home' }
+  | { view: 'legal'; doc: LegalDoc }
   | { view: 'auth'; mode: 'signup' | 'login' }
   | { view: 'staff' }
   | { view: 'dashboard'; slug?: string; page?: DashboardPage }

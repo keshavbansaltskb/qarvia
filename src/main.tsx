@@ -9,6 +9,7 @@ import { screens } from './screens';
 const { view } = parseLocationRoute();
 const screen = {
   home: screens.home,
+  legal: screens.legal,
   auth: screens.auth,
   dashboard: screens.dashboard,
   staff: screens.staff,

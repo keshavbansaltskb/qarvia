@@ -28,7 +28,11 @@ everybody out, staff links included.
 1. In [Google Cloud Console](https://console.cloud.google.com) create a project.
 2. Open **Google Auth Platform**, choose **External**, and fill in the app name,
    support email and contact email. Keep the default scopes: only `openid`,
-   `email` and `profile` are used.
+   `email` and `profile` are used. Under **Branding** use:
+   - Home page: `https://qarvia.keshavbansal.in`
+   - Privacy policy: `https://qarvia.keshavbansal.in/privacy`
+   - Terms of service: `https://qarvia.keshavbansal.in/terms`
+   - Authorised domain: `keshavbansal.in`
 3. Under **Clients**, create an **OAuth client ID** of type **Web application**.
 4. Add these **Authorised redirect URIs** exactly:
    - `https://qarvia.keshavbansal.in/api/auth/google`

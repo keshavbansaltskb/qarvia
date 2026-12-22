@@ -35,6 +35,9 @@ export function parseLocationRoute(): AppRoute {
       return { view: 'auth', mode: 'signup' };
     case 'login':
       return { view: 'auth', mode: 'login' };
+    case 'privacy':
+    case 'terms':
+      return { view: 'legal', doc: parts[0] };
     case 'staff':
       return { view: 'staff' };
     case 'admin':

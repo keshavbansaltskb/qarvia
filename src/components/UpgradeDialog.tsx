@@ -128,6 +128,7 @@ export function UpgradeDialog({ restaurant }: { restaurant?: Restaurant }) {
             <button type="submit" className="m-ghost w-full" disabled={busy}>
               {busy ? 'Sending…' : 'Send request'}
             </button>
+            <p className="m-hint">We use these details only to answer you. <a href="/privacy" target="_blank" rel="noreferrer" className="font-semibold underline underline-offset-4">Privacy Policy</a></p>
           </form>
         </div>
       )}

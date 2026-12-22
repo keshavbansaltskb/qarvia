@@ -18,12 +18,15 @@ const RestaurantDashboard = lazy(screens.dashboard);
 const StaffBoard = lazy(screens.staff);
 const AdminConsole = lazy(screens.admin);
 const MainWebsite = lazy(screens.home);
+const LegalPage = lazy(screens.legal);
 const AuthPortal = lazy(screens.auth);
 
 function routeToPath(next: AppRoute): string {
   switch (next.view) {
     case 'home':
       return '/';
+    case 'legal':
+      return `/${next.doc}`;
     case 'auth':
       return next.mode === 'signup' ? '/signup' : '/login';
     case 'staff':
@@ -113,7 +116,9 @@ export function App() {
   const title =
     route.view === 'super-admin'
       ? 'Admin | Qarvia'
-      : route.view === 'dashboard'
+      : route.view === 'legal'
+        ? route.doc === 'privacy' ? 'Privacy Policy | Qarvia' : 'Terms of Service | Qarvia'
+        : route.view === 'dashboard'
         ? 'Dashboard | Qarvia'
         : route.view === 'staff'
           ? 'Staff board | Qarvia'
@@ -193,6 +198,7 @@ export function App() {
   const showNav =
     route.view === 'home' ||
     route.view === 'auth' ||
+    route.view === 'legal' ||
     (route.view === 'dashboard' && store.status === 'signed_out' && !dashboardWorkspace(route.slug));
 
   return (
@@ -246,6 +252,7 @@ export function App() {
             }
             onLogin={() => navigate({ view: 'auth', mode: 'login' })}
             onTryDemo={tryDemo}
+            onLegal={(doc) => navigate({ view: 'legal', doc })}
             onAdmin={() => {
               const url = getAdminLoginUrl();
               if (url.startsWith(`${window.location.origin}/`)) navigate({ view: 'super-admin' });
@@ -253,6 +260,7 @@ export function App() {
             }}
           />
         )}
+        {route.view === 'legal' && <LegalPage doc={route.doc} onOpen={(doc) => navigate({ view: 'legal', doc })} />}
         {route.view === 'auth' && auth(route.mode)}
         {route.view === 'staff' && <StaffBoard />}
         {route.view === 'dashboard' && renderDashboard(route.page ?? 'overview', route.slug)}

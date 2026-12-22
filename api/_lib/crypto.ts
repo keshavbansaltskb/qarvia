@@ -1,7 +1,12 @@
 import crypto from 'node:crypto';
+import { ApiError } from './http.js';
 
 function getSecret(): string {
-  return process.env.OTP_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || 'local-dev-secret-change-in-vercel';
+  const secret = process.env.OTP_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (secret) return secret;
+  // A known fallback on a public server would let anyone sign their own session.
+  if (process.env.VERCEL) throw new ApiError(503, 'Sign-in is not set up on this server yet.', 'not_configured');
+  return 'local-dev-only';
 }
 
 export function signToken(payload: Record<string, unknown>, ttlSeconds = 600): string {
@@ -37,7 +42,7 @@ export function verifyToken<T extends Record<string, unknown>>(token: string): T
     const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as T & {
       exp?: number;
     };
-    if (typeof parsed.exp === 'number' && parsed.exp < Math.floor(Date.now() / 1000)) {
+    if (typeof parsed.exp !== 'number' || parsed.exp < Math.floor(Date.now() / 1000)) {
       return null;
     }
     return parsed;
@@ -68,13 +73,14 @@ export function hashPassword(password: string): string {
 
 export function verifyPassword(password: string, stored: string): boolean {
   if (!stored) return false;
-  if (!stored.startsWith('scrypt:')) {
-    // Fallback for plain demo seed entries
-    return safeEqualHex(password, stored);
-  }
+  if (!stored.startsWith('scrypt:')) return false;
   const [, salt, hash] = stored.split(':');
   if (!salt || !hash) return false;
   const derived = crypto.scryptSync(password, salt, 64).toString('hex');
   return safeEqualHex(derived, hash);
 }
 
+/** For accounts that only use Google: nobody, including us, knows this password. */
+export function unusablePasswordHash(): string {
+  return hashPassword(crypto.randomBytes(32).toString('hex'));
+}

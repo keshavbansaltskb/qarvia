@@ -1,3 +1,5 @@
+import type { MenuDesignId } from '../api/_lib/plans';
+
 export type DietaryTag = 'veg' | 'vegan' | 'gf' | 'spicy' | 'chef-special';
 
 export type PlanTier = 'starter' | 'pro' | 'enterprise';
@@ -24,13 +26,10 @@ export interface PaymentGatewayConfig {
   upiEnabled: boolean;
   upiId: string;
   merchantName: string;
-  paytmMid?: string;
   razorpayEnabled: boolean;
   razorpayKeyId: string;
   razorpayKeySecret: string;
   hasRazorpaySecret?: boolean;
-  upiVerified?: boolean;
-  upiVerifiedAt?: string;
   cashEnabled: boolean;
 }
 
@@ -60,13 +59,16 @@ export interface Restaurant {
   slug: string;
   ownerName: string;
   ownerEmail: string;
-  ownerPassword: string;
   emailVerified: boolean;
   plan: PlanTier;
   status: RestaurantStatus;
   businessType: BusinessType;
   isDemo?: boolean;
   createdAt: string;
+  /** 'google' owners have no password until they set one. */
+  authProvider?: 'password' | 'google';
+  lastLoginAt?: string;
+  menuDesign?: MenuDesignId;
   customDomain: CustomDomainConfig;
   paymentConfig: PaymentGatewayConfig;
   name: string;
@@ -149,26 +151,31 @@ export interface PaymentRecord {
   paidAt: string;
 }
 
-export interface SessionState {
-  ownerRestaurantId: string | null;
-  ownerToken: string | null;
-  superAdminToken: string | null;
+export type StaffRole = 'kitchen' | 'waiter';
+
+export interface StaffMember {
+  id: string;
+  name: string;
+  role: StaffRole;
+  createdAt: string;
+  lastSeenAt?: string;
 }
 
 export type AdminSection =
   | 'overview'
   | 'restaurants'
+  | 'users'
   | 'orders'
-  | 'payments'
-  | 'domains'
-  | 'calls'
-  | 'settings';
+  | 'requests'
+  | 'activity';
 
 export type DashboardPage =
   | 'overview'
   | 'tables'
   | 'menu'
+  | 'design'
   | 'orders'
+  | 'staff'
   | 'sales'
   | 'gateways'
   | 'settings'
@@ -178,7 +185,9 @@ export const DASHBOARD_PAGES: DashboardPage[] = [
   'overview',
   'tables',
   'menu',
+  'design',
   'orders',
+  'staff',
   'sales',
   'gateways',
   'settings',
@@ -188,6 +197,7 @@ export const DASHBOARD_PAGES: DashboardPage[] = [
 export type AppRoute =
   | { view: 'home' }
   | { view: 'auth'; mode: 'signup' | 'login' }
+  | { view: 'staff' }
   | { view: 'dashboard'; slug?: string; page?: DashboardPage }
   | {
       view: 'storefront';

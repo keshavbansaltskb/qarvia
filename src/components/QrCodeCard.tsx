@@ -1,204 +1,134 @@
 import { useEffect, useState } from 'react';
-import { Download, ExternalLink, Globe, Printer, QrCode, Trash2, Users } from 'lucide-react';
+import { BellRing, Download, ExternalLink, Printer, Trash2 } from 'lucide-react';
 import type { Restaurant, TableConfig } from '../types';
-import { buildPublicStorefrontUrl, generateQrDataUrl } from '../utils/qr';
+import { escapeHtml, printDocument, safeColor } from '../utils/print';
+import { formatMoney, generateQrDataUrl } from '../utils/qr';
+import { toast } from '../utils/toast';
+
+const INK = '#1b2429';
+
+/** Prints one card per table, ready to cut and stand on the tables. */
+export async function printQrCards(restaurant: Restaurant, cards: { table: TableConfig; url: string }[]) {
+  const images = await Promise.all(cards.map((card) => generateQrDataUrl(card.url, INK)));
+  const accent = safeColor(restaurant.accentColor);
+  printDocument(
+    `${restaurant.name} QR codes`,
+    `body{font-family:"Instrument Sans",system-ui,sans-serif;color:${INK};margin:0;padding:18px}
+     main{display:grid;grid-template-columns:repeat(${cards.length === 1 ? 1 : 2},minmax(0,340px));gap:18px;justify-content:center}
+     article{border:2px solid ${INK};border-top:14px solid ${accent};border-radius:14px;padding:22px;text-align:center;break-inside:avoid;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+     h1{font-size:22px;margin:0}h2{font-size:34px;margin:4px 0 0;line-height:1.1}
+     img{width:210px;height:210px;margin:12px auto;display:block}
+     p{margin:0;font-size:16px;font-weight:600}small{display:block;margin-top:12px;color:#55616a}`,
+    `<main>${cards
+      .map(
+        ({ table }, i) =>
+          `<article><h1>${escapeHtml(restaurant.name)}</h1><h2>${escapeHtml(table.label)}</h2>
+           <img src="${images[i]}" alt=""><p>Scan to see the menu and order</p><small>Powered by Qarvia</small></article>`
+      )
+      .join('')}</main>`
+  );
+}
 
 interface QrCodeCardProps {
   restaurant: Restaurant;
   table: TableConfig;
-  baseUrl: string;
-  useCustomDomainForQr?: boolean;
+  url: string;
   unpaidTotal: number;
   hasOpenCall: boolean;
-  onSimulateScan: (slug: string, tableId: string, tableToken?: string) => void;
-  onDeleteTable?: (tableId: string) => void;
+  onOpen: () => void;
+  onSettle: () => void;
+  onDelete: () => void;
 }
 
 export function QrCodeCard({
   restaurant,
   table,
-  baseUrl,
-  useCustomDomainForQr = false,
+  url,
   unpaidTotal,
   hasOpenCall,
-  onSimulateScan,
-  onDeleteTable,
+  onOpen,
+  onSettle,
+  onDelete,
 }: QrCodeCardProps) {
-  const [qrDataUrl, setQrDataUrl] = useState<string>('');
-  const tableUrl = buildPublicStorefrontUrl(
-    baseUrl,
-    restaurant,
-    table.id,
-    useCustomDomainForQr,
-    table.accessToken
-  );
-  // Printed cards show the friendly URL; the secret key lives inside the QR only.
-  const displayUrl = tableUrl.replace(/\?.*$/, '');
-  const usingCustom =
-    useCustomDomainForQr &&
-    restaurant.customDomain.status === 'verified' &&
-    Boolean(restaurant.customDomain.domain);
+  const [qr, setQr] = useState('');
 
   useEffect(() => {
-    let cancelled = false;
-    generateQrDataUrl(tableUrl, '#2A0A0A')
-      .then((url) => {
-        if (!cancelled) setQrDataUrl(url);
-      })
-      .catch(() => {
-        if (!cancelled) setQrDataUrl('');
-      });
+    let current = true;
+    generateQrDataUrl(url, INK)
+      .then((data) => current && setQr(data))
+      .catch(() => current && setQr(''));
     return () => {
-      cancelled = true;
+      current = false;
     };
-  }, [tableUrl]);
+  }, [url]);
 
-  const handleDownloadPng = () => {
-    if (!qrDataUrl) return;
-    const a = document.createElement('a');
-    a.href = qrDataUrl;
-    a.download = `${restaurant.slug}-${table.id}-qr.png`;
-    a.click();
-  };
-
-  const handlePrintCard = () => {
-    if (!qrDataUrl) return;
-    const win = window.open('', '_blank', 'width=520,height=720');
-    if (!win) return;
-    win.document.write(`
-      <!doctype html>
-      <html>
-        <head>
-          <title>${restaurant.name} - ${table.label} QR</title>
-          <style>
-            body { font-family: system-ui, -apple-system, sans-serif; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; background: #fff; }
-            .tent { width: 340px; border: 2px solid #2A0A0A; border-radius: 20px; padding: 28px; text-align: center; }
-            .brand { font-size: 13px; letter-spacing: 2px; text-transform: uppercase; color: ${restaurant.accentColor}; font-weight: 700; }
-            h1 { margin: 8px 0 4px; font-size: 24px; color: #2A0A0A; }
-            .table { display: inline-block; margin-top: 6px; padding: 6px 16px; background: #FEF2F2; border: 1px solid #FECACA; border-radius: 999px; font-weight: 700; color: #991B1B; }
-            img { width: 230px; height: 230px; margin: 20px auto; display: block; }
-            p { font-size: 13px; color: #475569; margin: 4px 0; }
-            .url { font-size: 10px; color: #94A3B8; word-break: break-all; margin-top: 12px; }
-            .powered { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 14px; padding-top: 10px; border-top: 1px solid #F1E4E4; font-size: 9px; letter-spacing: 1px; text-transform: uppercase; color: #94A3B8; }
-            .powered img { width: 16px; height: 16px; margin: 0; display: inline-block; }
-          </style>
-        </head>
-        <body>
-          <div class="tent">
-            <div class="brand">${restaurant.cuisineType}</div>
-            <h1>${restaurant.name}</h1>
-            <div class="table">${table.label} • ${table.zone}</div>
-            <img src="${qrDataUrl}" alt="QR Code for ${table.label}" />
-            <p><strong>Scan to view menu &amp; order</strong></p>
-            <p>Call your waiter or pay at your table anytime</p>
-            <div class="url">${displayUrl}</div>
-            <div class="powered"><img src="${window.location.origin}/brand-logo.png" alt="" /> Powered by Qarvia</div>
-          </div>
-          <script>window.onload = () => { window.print(); };</script>
-        </body>
-      </html>
-    `);
-    win.document.close();
-  };
+  const icon =
+    'grid h-11 w-11 place-items-center rounded-xl border border-line bg-white hover:bg-glow disabled:opacity-50';
 
   return (
-    <div className="group bg-white border border-[#F5D5D5] rounded-2xl p-4 shadow-sm hover:shadow-md transition-all flex flex-col justify-between">
-      <div>
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <div className="flex items-center gap-2">
-              <h3 className="text-base font-bold text-[#2A0A0A]">{table.label}</h3>
-              {hasOpenCall && (
-                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-red-100 text-red-800 border border-red-200 animate-pulse">
-                  Waiter Call
-                </span>
-              )}
-            </div>
-            <p className="text-xs text-[#645454] flex items-center gap-1.5 mt-0.5">
-              <span>{table.zone}</span>
-              <span aria-hidden="true">•</span>
-              <span className="inline-flex items-center gap-1">
-                <Users className="w-3.5 h-3.5" aria-hidden="true" />
-                {table.seats} seats
-              </span>
+    <article className="flex h-full flex-col gap-4 rounded-2xl border border-line bg-white p-5">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="truncate text-xl font-bold">{table.label}</h2>
+          <p className="text-sm text-slate">
+            {table.zone}, {table.seats} {table.seats === 1 ? 'seat' : 'seats'}
+          </p>
+          {hasOpenCall && (
+            <p className="mt-1 flex items-center gap-1.5 text-sm font-bold text-rust">
+              <BellRing className="h-4 w-4" aria-hidden="true" /> Calling a waiter
             </p>
-          </div>
-          {onDeleteTable && (
-            <button
-              type="button"
-              onClick={() => onDeleteTable(table.id)}
-              aria-label={`Remove ${table.label}`}
-              className="p-1.5 rounded-lg text-[#645454] hover:text-[#DC2626] hover:bg-[#FEF2F2] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626]"
-            >
-              <Trash2 className="w-4 h-4" aria-hidden="true" />
-            </button>
           )}
         </div>
-
-        <div className="mt-3 bg-[#FFFDFB] border border-[#F5D5D5] rounded-xl p-3 flex flex-col items-center">
-          {qrDataUrl ? (
-            <img
-              src={qrDataUrl}
-              alt={`QR code for ${restaurant.name} ${table.label}`}
-              className="w-40 h-40 object-contain rounded-lg"
-            />
-          ) : (
-            <div className="w-40 h-40 flex items-center justify-center text-[#645454]">
-              <QrCode className="w-10 h-10 animate-pulse" aria-hidden="true" />
-            </div>
-          )}
-          <span
-            className="mt-2 inline-flex items-center gap-1 text-[11px] text-[#645454] font-mono truncate max-w-full px-1"
-            title={tableUrl}
-          >
-            {usingCustom && <Globe className="w-3 h-3 text-emerald-700 shrink-0" aria-hidden="true" />}
-            {usingCustom
-              ? `${restaurant.customDomain.domain}/table/${table.id}`
-              : `/r/${restaurant.slug}/${table.id}`}
-          </span>
-        </div>
-
-        {unpaidTotal > 0 && (
-          <div className="mt-2.5 px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-between text-xs font-medium text-amber-900">
-            <span>Open Table Tab</span>
-            <span className="font-bold">
-              {restaurant.currency}
-              {unpaidTotal.toFixed(2)}
-            </span>
-          </div>
+        {qr ? (
+          <img src={qr} alt={`QR code for ${table.label}`} className="h-28 w-28 shrink-0" />
+        ) : (
+          <div className="skeleton h-28 w-28 shrink-0 rounded-lg" />
         )}
       </div>
-
-      <div className="mt-3 pt-3 border-t border-[#F5D5D5]/70 flex flex-wrap gap-2">
+      {unpaidTotal > 0 && (
         <button
           type="button"
-          onClick={() => onSimulateScan(restaurant.slug, table.id, table.accessToken)}
-          className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626] focus-visible:ring-offset-1"
+          onClick={onSettle}
+          className="flex min-h-12 items-center justify-between rounded-xl bg-glow px-4 font-bold text-rust-deep hover:bg-glow-line/60"
         >
-          <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-          Open Table Menu
+          <span className="tabular-nums">{formatMoney(unpaidTotal, restaurant.currency)} unpaid</span>
+          <span className="underline underline-offset-4">Close bill</span>
+        </button>
+      )}
+      <div className="mt-auto flex gap-2">
+        <button type="button" onClick={onOpen} className="m-ghost flex-1">
+          <ExternalLink className="h-4 w-4" aria-hidden="true" /> Open
         </button>
         <button
           type="button"
-          onClick={handleDownloadPng}
-          disabled={!qrDataUrl}
-          aria-label={`Download QR PNG for ${table.label}`}
-          title="Download QR PNG"
-          className="p-2 rounded-xl border border-[#F5D5D5] bg-white hover:bg-[#FEF2F2] text-[#2A0A0A] transition-colors disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626]"
+          disabled={!qr}
+          className={icon}
+          aria-label={`Download the QR code for ${table.label}`}
+          onClick={() => {
+            const link = document.createElement('a');
+            link.href = qr;
+            link.download = `${restaurant.slug}-${table.label.replace(/[^\w-]+/g, '-').toLowerCase()}.png`;
+            link.click();
+          }}
         >
-          <Download className="w-4 h-4" aria-hidden="true" />
+          <Download className="h-4 w-4" aria-hidden="true" />
         </button>
         <button
           type="button"
-          onClick={handlePrintCard}
-          disabled={!qrDataUrl}
-          aria-label={`Print table tent for ${table.label}`}
-          title="Print Table Tent"
-          className="p-2 rounded-xl border border-[#F5D5D5] bg-white hover:bg-[#FEF2F2] text-[#2A0A0A] transition-colors disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626]"
+          className={icon}
+          aria-label={`Print the QR code for ${table.label}`}
+          onClick={() =>
+            void printQrCards(restaurant, [{ table, url }]).catch(() =>
+              toast.error('The QR code could not be prepared. Please try again.')
+            )
+          }
         >
-          <Printer className="w-4 h-4" aria-hidden="true" />
+          <Printer className="h-4 w-4" aria-hidden="true" />
+        </button>
+        <button type="button" className={`${icon} text-slate hover:text-red-700`} aria-label={`Remove ${table.label}`} onClick={onDelete}>
+          <Trash2 className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
-    </div>
+    </article>
   );
 }

@@ -1,4 +1,3 @@
-import QRCode from 'qrcode';
 import type { Restaurant } from '../types';
 
 export function buildPublicStorefrontUrl(
@@ -49,7 +48,7 @@ export function buildUpiPaymentUri(params: {
 }
 
 export async function generateQrDataUrl(url: string, darkColor = '#18181B'): Promise<string> {
-  return QRCode.toDataURL(url, {
+  return (await import('qrcode')).default.toDataURL(url, {
     width: 480,
     margin: 2,
     color: {

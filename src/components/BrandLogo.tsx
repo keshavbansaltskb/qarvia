@@ -10,11 +10,11 @@ interface BrandLogoProps {
 export function BrandLogo({ className = 'w-9 h-9', alt = '' }: BrandLogoProps) {
   return (
     <img
-      src="/brand-logo.png"
+      src="/brand-logo-144.webp"
       alt={alt}
       aria-hidden={alt ? undefined : true}
-      width={512}
-      height={512}
+      width={144}
+      height={144}
       draggable={false}
       className={`shrink-0 select-none object-contain ${className}`}
     />

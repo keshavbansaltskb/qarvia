@@ -1,29 +1,19 @@
+import {
+  limitsFor,
+  PLAN_LIMITS,
+  PLAN_MONTHLY_INR,
+  type PlanLimits,
+} from '../../api/_lib/plans';
 import type { PlanTier } from '../types';
 
-/** Starter is free forever and includes exactly five table QR codes. */
-export const STARTER_TABLE_LIMIT = 5;
+/** The API enforces the limits. The browser reads the same file to explain them. */
+export { limitsFor, type PlanLimits };
 
-export const PLAN_PRICING = {
-  starter: {
-    name: 'Starter',
-    monthly: 0,
-    feeLabel: 'Free forever • Up to 5 table QR codes',
-    tableLimit: STARTER_TABLE_LIMIT,
-  },
-  pro: {
-    name: 'Pro Growth',
-    monthly: 499,
-    feeLabel: '₹499/mo • Unlimited tables & kitchen display',
-    tableLimit: null,
-  },
-  enterprise: {
-    name: 'Custom Domain Pro',
-    monthly: 999,
-    feeLabel: '₹999/mo • Custom domain, SSL & priority support',
-    tableLimit: null,
-  },
-} as const;
+export const PLAN_NAMES: Record<PlanTier, string> = {
+  starter: 'Starter',
+  pro: 'Pro Growth',
+  enterprise: 'Custom Domain Pro',
+};
 
-export function getTableLimit(plan: PlanTier): number | null {
-  return plan === 'starter' ? STARTER_TABLE_LIMIT : null;
-}
+export const PLAN_PRICES = PLAN_MONTHLY_INR;
+export const FREE = PLAN_LIMITS.starter;

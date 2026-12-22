@@ -1,648 +1,422 @@
-import React, { useState } from 'react';
-import {
-  ArrowRight,
-  BarChart3,
-  Check,
-  CheckCircle2,
-  ChefHat,
-  Coffee,
-  Globe,
-  Lock,
-  Mail,
-  QrCode,
-  ShieldCheck,
-  Sparkles,
-  Store,
-  Truck,
-  User,
-  UtensilsCrossed,
-} from 'lucide-react';
-import type { BusinessType, PlanTier, Restaurant } from '../types';
-import { PLAN_PRICING } from '../data/plans';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { ChefHat, Coffee, HardDrive, Martini, Play, Store, TriangleAlert, Truck, UtensilsCrossed } from 'lucide-react';
+import type { BusinessType, Restaurant } from '../types';
+import type { SignupInput } from '../store/useRestaurantStore';
 import { BUSINESS_TYPES } from '../data/menuTemplates';
-import { BrandLogo } from './BrandLogo';
+import { FREE } from '../data/plans';
+import { api, errorText } from '../utils/api';
+import { toast } from '../utils/toast';
+import { GoogleMark } from './GoogleMark';
+
+type Step = 'form' | 'code' | 'google' | 'forgot' | 'reset';
 
 interface AuthPortalProps {
   initialMode: 'signup' | 'login';
-  initialPlan?: PlanTier;
-  onRegister: (input: {
-    ownerName: string;
-    ownerEmail: string;
-    ownerPassword: string;
-    emailVerified: boolean;
-    name: string;
-    businessType: BusinessType;
-    plan: PlanTier;
-    tableCount?: number;
-    emailVerificationToken?: string;
-  }) => Promise<{ ok: true; restaurant: Restaurant } | { ok: false; error: string }>;
-  onLogin: (
-    email: string,
-    password: string
-  ) => Promise<{ ok: true; restaurant: Restaurant } | { ok: false; error: string }>;
+  /** Restaurants from before accounts were kept on the server. */
+  browserOnly: Restaurant[];
+  onRegister: (input: SignupInput) => Promise<Restaurant>;
+  onSignIn: (ownerToken: string) => void;
   onTryDemo: () => void;
-  onSuccessNavigate: (restaurant: Restaurant) => void;
+  onModeChange: (mode: 'signup' | 'login') => void;
+  onDone: (slug?: string) => void;
 }
 
-const BUSINESS_ICONS: Record<BusinessType, typeof Coffee> = {
+const ICONS: Record<BusinessType, typeof Coffee> = {
   cafe: Coffee,
   restaurant: UtensilsCrossed,
-  bar: Sparkles,
+  bar: Martini,
   'cloud-kitchen': ChefHat,
   'food-truck': Truck,
   other: Store,
 };
 
-const SIGNUP_PLANS: PlanTier[] = ['starter', 'pro', 'enterprise'];
+const GOOGLE_ERRORS: Record<string, string> = {
+  cancelled: 'Google sign-in was cancelled.',
+  failed: 'Google sign-in did not work. Please try again, or use your email.',
+};
 
 export function AuthPortal({
-  initialMode,
-  initialPlan = 'starter',
+  initialMode: mode,
+  browserOnly,
   onRegister,
-  onLogin,
+  onSignIn,
   onTryDemo,
-  onSuccessNavigate,
+  onModeChange,
+  onDone,
 }: AuthPortalProps) {
-  const [mode, setMode] = useState<'signup' | 'login'>(initialMode);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  // Login fields
-  const [loginEmail, setLoginEmail] = useState('');
-  const [loginPassword, setLoginPassword] = useState('');
-
-  // Signup fields — intentionally short. UPI, gateways and domains are set up
-  // inside the dashboard after the workspace is created.
-  const [ownerName, setOwnerName] = useState('');
-  const [ownerEmail, setOwnerEmail] = useState('');
-  const [ownerPassword, setOwnerPassword] = useState('');
-  const [restName, setRestName] = useState('');
+  const [step, setStep] = useState<Step>('form');
+  const [platform, setPlatform] = useState<{ configured: boolean; googleEnabled: boolean } | null>(null);
+  const [form, setForm] = useState({ ownerName: '', email: '', password: '', name: '', code: '' });
   const [businessType, setBusinessType] = useState<BusinessType>('restaurant');
-  const [plan, setPlan] = useState<PlanTier>(initialPlan);
-
-  // Email OTP state
-  const [otpStep, setOtpStep] = useState<'form' | 'otp'>('form');
   const [otpToken, setOtpToken] = useState('');
-  const [otpCode, setOtpCode] = useState('');
-  const [devOtpHint, setDevOtpHint] = useState('');
-  const [otpDeliveryInfo, setOtpDeliveryInfo] = useState('');
+  const [devCode, setDevCode] = useState('');
+  /** Kept so a failed last step can be retried without a new code. */
+  const [verified, setVerified] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const googleHandled = useRef(false);
 
-  const handleSendOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const run = async (work: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
     setError('');
-    if (ownerPassword.length < 4) {
-      setError('Choose a password with at least 4 characters.');
+    try {
+      await work();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    api<{ configured: boolean; googleEnabled: boolean }>('/api/platform')
+      .then(setPlatform)
+      .catch(() => setPlatform(null));
+  }, []);
+
+  // Google sends the person back here. The API then hands over the result once.
+  useEffect(() => {
+    const result = new URLSearchParams(window.location.search).get('google');
+    if (!result || googleHandled.current) return;
+    googleHandled.current = true;
+    window.history.replaceState({}, '', window.location.pathname);
+    if (result !== 'done') {
+      setError(GOOGLE_ERRORS[result] ?? GOOGLE_ERRORS.failed);
       return;
     }
-
-    const emailLower = ownerEmail.trim().toLowerCase();
-    setBusy(true);
-    try {
-      const resp = await fetch('/api/auth/send-otp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: emailLower, restaurantName: restName }),
-      });
-      const data = (await resp.json()) as {
-        ok?: boolean;
-        otpToken?: string;
-        delivery?: string;
-        devOtp?: string;
-        error?: string;
-      };
-
-      if (!resp.ok || !data.ok || !data.otpToken) {
-        setError(data.error || 'Could not send a verification code. Please try again.');
-        return;
+    void run(async () => {
+      const data = await api<{
+        ownerToken?: string;
+        signup?: { email: string; name: string; verifiedEmailToken: string };
+      }>('/api/auth/google', { body: {} });
+      if (data.ownerToken) {
+        onSignIn(data.ownerToken);
+        onDone();
+      } else if (data.signup) {
+        const { email, name, verifiedEmailToken } = data.signup;
+        setForm((prev) => ({ ...prev, email, ownerName: name }));
+        setVerified(verifiedEmailToken);
+        setStep('google');
       }
+    });
+    // Runs once, for the address the page opened with.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-      setOtpToken(data.otpToken);
-      setDevOtpHint(data.devOtp ?? '');
-      setOtpDeliveryInfo(
-        data.delivery === 'dev-preview'
-          ? 'Email delivery is not configured locally — use the preview code below.'
-          : `We sent a 6-digit code to ${emailLower}.`
-      );
-      setOtpStep('otp');
-    } catch {
-      setError('Network error while sending the verification code.');
-    } finally {
-      setBusy(false);
-    }
-  };
+  const field = (key: keyof typeof form) => ({
+    id: `auth-${key}`,
+    className: 'm-field',
+    required: true,
+    value: form[key],
+    onChange: (e: { target: { value: string } }) => {
+      const { value } = e.target;
+      setForm((prev) => ({ ...prev, [key]: key === 'code' ? value.replace(/\D/g, '') : value }));
+      if (key === 'email') setVerified('');
+    },
+  });
 
-  const handleVerifyOtpAndCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const go = (next: Step) => {
+    setStep(next);
     setError('');
-    setBusy(true);
-    try {
-      const resp = await fetch('/api/auth/verify-otp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: ownerEmail.trim().toLowerCase(),
-          otp: otpCode.trim(),
-          otpToken,
-        }),
+    setForm((prev) => ({ ...prev, code: '' }));
+  };
+
+  const sendCode = async (reset: boolean) => {
+    const data = await api<{ otpToken: string; devOtp?: string }>('/api/auth/send-otp', {
+      body: { email: form.email, restaurantName: form.name, ...(reset ? { mode: 'reset' } : {}) },
+    });
+    setOtpToken(data.otpToken);
+    setDevCode(data.devOtp ?? '');
+    go(reset ? 'reset' : 'code');
+  };
+
+  const create = async (token: string, password?: string) => {
+    const restaurant = await onRegister({
+      emailVerificationToken: token,
+      email: form.email.trim(),
+      ownerName: form.ownerName,
+      password,
+      name: form.name,
+      businessType,
+    });
+    toast.success(`${restaurant.name} is ready.`);
+    onDone(restaurant.slug);
+  };
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    void run(async () => {
+      if (step === 'forgot') return sendCode(true);
+      if (step === 'google') return create(verified);
+      if (step === 'reset') {
+        const data = await api<{ ownerToken: string }>('/api/auth/verify-otp', {
+          body: { otp: form.code, otpToken, newPassword: form.password },
+        });
+        toast.success('Your new password is saved.');
+        onSignIn(data.ownerToken);
+        return onDone();
+      }
+      if (step === 'code') {
+        let token = verified;
+        if (!token) {
+          const data = await api<{ verifiedEmailToken: string }>('/api/auth/verify-otp', {
+            body: { otp: form.code, otpToken },
+          });
+          token = data.verifiedEmailToken;
+          setVerified(token);
+        }
+        return create(token, form.password);
+      }
+      if (mode === 'signup') return sendCode(false);
+      const data = await api<{ ownerToken: string }>('/api/auth/owner-login', {
+        body: { email: form.email, password: form.password },
       });
-      const data = (await resp.json()) as {
-        ok?: boolean;
-        error?: string;
-        verifiedEmailToken?: string;
-      };
-      if (!resp.ok || !data.ok) {
-        setError(data.error || 'That code did not match. Please try again.');
-        return;
-      }
-
-      const res = await onRegister({
-        ownerName,
-        ownerEmail,
-        ownerPassword,
-        emailVerified: true,
-        name: restName,
-        businessType,
-        plan,
-        tableCount: plan === 'starter' ? 5 : 8,
-        emailVerificationToken: data.verifiedEmailToken,
-      });
-
-      if (!res.ok) {
-        setError(res.error);
-        return;
-      }
-
-      onSuccessNavigate(res.restaurant);
-    } catch {
-      setError('Network error while verifying the code.');
-    } finally {
-      setBusy(false);
-    }
+      onSignIn(data.ownerToken);
+      onDone();
+    });
   };
 
-  const handleLoginSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setBusy(true);
-    try {
-      const res = await onLogin(loginEmail, loginPassword);
-      if (!res.ok) {
-        setError(res.error);
-        return;
-      }
-      onSuccessNavigate(res.restaurant);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const heading = {
+    form: mode === 'signup' ? 'Open your restaurant' : 'Welcome back',
+    code: 'Check your email',
+    google: 'One last step',
+    forgot: 'Reset your password',
+    reset: 'Choose a new password',
+  }[step];
+  const intro = {
+    form:
+      mode === 'signup'
+        ? `Free for ${FREE.tables} tables and ${FREE.menuItems} dishes. No card needed.`
+        : 'Log in to your menu, tables and orders.',
+    code: `We sent a 6-digit code to ${form.email}.`,
+    google: `Signed in as ${form.email}. Tell us about the restaurant.`,
+    forgot: 'We will email you a code to set a new one.',
+    reset: `If ${form.email} has an account, a 6-digit code is on its way.`,
+  }[step];
+  const action = {
+    form: mode === 'signup' ? 'Email me a code' : 'Log in',
+    code: 'Create my restaurant',
+    google: 'Create my restaurant',
+    forgot: 'Email me a code',
+    reset: 'Save and log in',
+  }[step];
 
-  const switchMode = (next: 'signup' | 'login') => {
-    setMode(next);
-    setOtpStep('form');
-    setError('');
-  };
+  const showRestaurant = step === 'google' || (step === 'form' && mode === 'signup');
 
   return (
-    <div className="max-w-xl lg:max-w-6xl mx-auto px-4 sm:px-6 py-8 sm:py-12">
-      <div className="bg-white border border-[#F3D8D8] rounded-3xl shadow-xl overflow-hidden grid grid-cols-1 lg:grid-cols-12">
-        {/* Left brand rail (desktop only) */}
-        <aside className="hidden lg:flex lg:col-span-5 bg-[#18181B] text-white p-7 sm:p-10 flex-col justify-between gap-10 relative overflow-hidden">
-          <div
-            aria-hidden="true"
-            className="absolute -top-20 -right-20 h-64 w-64 rounded-full bg-[#DC2626]/20 blur-2xl"
-          />
-          <div className="relative space-y-6">
-            <div className="flex items-center gap-2.5">
-              <BrandLogo className="w-10 h-10" />
-              <div>
-                <div className="font-bold text-lg leading-none">Qarvia</div>
-                <div className="text-[11px] text-zinc-400">Smart Dining Platform</div>
-              </div>
-            </div>
-
-            <div className="space-y-3">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-[11px] font-semibold text-amber-300">
-                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                Live in under a minute
+    <div className="mx-auto grid max-w-6xl gap-10 px-4 py-10 sm:px-6 lg:grid-cols-[1fr_1.1fr] lg:gap-16 lg:py-16">
+      <aside className="hidden lg:block">
+        <div className="sticky top-28 space-y-8">
+          <h2 className="text-5xl font-extrabold leading-[1.02] tracking-tight">
+            The table asks.
+            <br />
+            <span className="text-rust">You already know.</span>
+          </h2>
+          {/* An example of what lands on the owner's screen. */}
+          <div className="max-w-sm rotate-[-2deg] rounded-2xl bg-ink p-5 text-white shadow-2xl" aria-hidden="true">
+            <div className="flex items-baseline justify-between">
+              <span className="text-2xl font-bold" style={{ fontFamily: 'var(--font-display)' }}>
+                Table 4
               </span>
-              <h1 className="text-2xl sm:text-3xl font-extrabold leading-tight">
-                Your menu, table service and payments — one scan away.
-              </h1>
-              <p className="text-sm text-zinc-400 leading-relaxed">
-                Create your workspace, pick your business type and start with a
-                ready-to-edit menu. No card required.
-              </p>
+              <span className="text-sm text-white/70">Just now</span>
             </div>
-
-            <ul className="space-y-3 text-sm text-zinc-200">
-              {[
-                '5 free table QR codes on Starter',
-                'Upload a PDF menu or start from a template',
-                'UPI, cards and cash — your choice',
-                'Orders, waiter calls and sales in one dashboard',
-              ].map((item) => (
-                <li key={item} className="flex items-start gap-2.5">
-                  <Check
-                    className="w-4 h-4 mt-0.5 shrink-0 text-emerald-400"
-                    aria-hidden="true"
-                  />
-                  <span>{item}</span>
-                </li>
-              ))}
+            <ul className="mt-3 space-y-1.5">
+              <li>2 × Paneer Tikka</li>
+              <li>
+                1 × Dal Makhani <span className="block pl-7 text-sm font-semibold text-ember">Less spicy</span>
+              </li>
             </ul>
+            <div className="mt-4 rounded-xl bg-ember py-2.5 text-center text-sm font-bold text-ink">Start cooking</div>
           </div>
+          <button type="button" onClick={onTryDemo} className="m-ghost">
+            <Play className="h-4 w-4" aria-hidden="true" />
+            Try the demo without an account
+          </button>
+        </div>
+      </aside>
 
-          <div className="relative space-y-3">
+      <div className="mx-auto w-full max-w-xl space-y-6">
+        <header>
+          <h1 className="text-4xl font-extrabold tracking-tight">{heading}</h1>
+          <p className="mt-2 text-slate">{intro}</p>
+        </header>
+
+        {platform && !platform.configured && (
+          <Note>
+            Accounts are not open on this server yet. You can explore everything in the demo meanwhile.
+          </Note>
+        )}
+        {error && (
+          <p role="alert" className="flex gap-2.5 rounded-xl border border-red-300 bg-red-50 p-3.5 font-semibold text-red-900">
+            <TriangleAlert className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+            {error}
+          </p>
+        )}
+
+        {step === 'form' && platform?.googleEnabled && (
+          <>
             <button
               type="button"
-              onClick={onTryDemo}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-sm font-semibold text-white transition-colors"
+              className="m-ghost w-full"
+              disabled={busy}
+              onClick={() => window.location.assign('/api/auth/google?start=owner')}
             >
-              <BarChart3 className="w-4 h-4 text-amber-300" aria-hidden="true" />
-              Explore the interactive demo
+              <GoogleMark />
+              Continue with Google
             </button>
-            <p className="text-[11px] text-zinc-500 text-center">
-              Randomly generated demo data. No account needed.
-            </p>
-          </div>
-        </aside>
+            <div className="flex items-center gap-3 text-sm text-slate" aria-hidden="true">
+              <span className="h-px flex-1 bg-line" /> or use your email <span className="h-px flex-1 bg-line" />
+            </div>
+          </>
+        )}
 
-        {/* Right form */}
-        <div className="col-span-12 lg:col-span-7 p-6 sm:p-9">
-          <div className="grid grid-cols-2 rounded-xl bg-[#FFFDFB] border border-[#F3D8D8] p-1 mb-6">
-            <button
-              type="button"
-              onClick={() => switchMode('signup')}
-              className={`py-2.5 rounded-lg text-sm font-bold transition-colors ${
-                mode === 'signup'
-                  ? 'bg-[#18181B] text-white shadow-sm'
-                  : 'text-[#52525B] hover:text-[#18181B]'
-              }`}
-            >
-              Create account
-            </button>
-            <button
-              type="button"
-              onClick={() => switchMode('login')}
-              className={`py-2.5 rounded-lg text-sm font-bold transition-colors ${
-                mode === 'login'
-                  ? 'bg-[#18181B] text-white shadow-sm'
-                  : 'text-[#52525B] hover:text-[#18181B]'
-              }`}
-            >
-              Owner login
-            </button>
-          </div>
-
-          {error && (
-            <div
-              role="alert"
-              className="mb-5 p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm font-semibold text-red-800"
-            >
-              {error}
+        <form onSubmit={submit} className="space-y-5">
+          {showRestaurant && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Your name" id="auth-ownerName">
+                <input {...field('ownerName')} autoComplete="name" maxLength={80} placeholder="Priya Sharma" />
+              </Field>
+              <Field label="Restaurant name" id="auth-name">
+                <input {...field('name')} autoComplete="organization" maxLength={80} placeholder="Bombay Spice House" />
+              </Field>
             </div>
           )}
+          {(step === 'form' || step === 'forgot') && (
+            <Field label="Email" id="auth-email">
+              <input {...field('email')} type="email" autoComplete="email" maxLength={160} placeholder="you@restaurant.in" />
+            </Field>
+          )}
+          {(step === 'code' || step === 'reset') && !verified && (
+            <Field label="6-digit code" id="auth-code">
+              <input
+                {...field('code')}
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                minLength={6}
+                className="m-field text-center font-mono text-2xl tracking-[0.35em]"
+              />
+            </Field>
+          )}
+          {devCode && (step === 'code' || step === 'reset') && (
+            <Note>
+              Test mode, no email is sent. Your code is <strong className="font-mono">{devCode}</strong>
+            </Note>
+          )}
+          {(step === 'form' || step === 'reset') && (
+            <Field label={step === 'reset' ? 'New password' : 'Password'} id="auth-password">
+              <input
+                {...field('password')}
+                type="password"
+                autoComplete={mode === 'signup' || step === 'reset' ? 'new-password' : 'current-password'}
+                minLength={mode === 'signup' || step === 'reset' ? 8 : undefined}
+                maxLength={128}
+              />
+              {(mode === 'signup' || step === 'reset') && <p className="m-hint mt-1.5">At least 8 characters.</p>}
+            </Field>
+          )}
+          {showRestaurant && (
+            <fieldset>
+              <legend className="m-label">What do you run?</legend>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {BUSINESS_TYPES.map(({ id, label }) => {
+                  const Icon = ICONS[id];
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={businessType === id}
+                      onClick={() => setBusinessType(id)}
+                      className={`flex min-h-12 items-center gap-2 rounded-xl border px-3 text-left text-sm font-semibold ${
+                        businessType === id ? 'border-ink bg-ink text-white' : 'border-line bg-white hover:bg-glow'
+                      }`}
+                    >
+                      <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="m-hint mt-2">We start you with a sample menu. Change or delete any dish.</p>
+            </fieldset>
+          )}
+          <button type="submit" className="m-btn w-full" disabled={busy}>
+            {busy ? 'One moment…' : action}
+          </button>
+        </form>
 
-          {mode === 'signup' ? (
-            otpStep === 'otp' ? (
-              <form onSubmit={handleVerifyOtpAndCreate} className="max-w-md mx-auto space-y-5 py-4">
-                <div className="text-center space-y-2">
-                  <span className="inline-flex p-3 rounded-2xl bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA]">
-                    <ShieldCheck className="w-7 h-7" aria-hidden="true" />
-                  </span>
-                  <h2 className="text-2xl font-extrabold text-[#18181B]">Verify your email</h2>
-                  <p className="text-sm text-[#52525B]">{otpDeliveryInfo}</p>
-                </div>
-
-                {devOtpHint && (
-                  <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-center text-xs text-amber-900">
-                    Dev preview code:{' '}
-                    <strong className="font-mono text-base ml-1 tracking-widest">{devOtpHint}</strong>
-                  </div>
-                )}
-
-                <div>
-                  <label htmlFor="otp-input" className="block text-xs font-bold text-[#18181B]">
-                    6-digit verification code
-                  </label>
-                  <input
-                    id="otp-input"
-                    required
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    maxLength={6}
-                    value={otpCode}
-                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
-                    placeholder="123456"
-                    className="mt-1 w-full px-4 py-3 rounded-xl border border-[#F3D8D8] text-center font-mono text-2xl tracking-[0.4em] focus:outline-none focus:ring-2 focus:ring-[#DC2626]/30"
-                  />
-                </div>
-
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOtpStep('form');
-                      setError('');
-                    }}
-                    className="px-4 py-3 rounded-xl border border-[#F3D8D8] text-sm font-semibold text-[#52525B] hover:bg-[#FFFDFB]"
-                  >
-                    Back
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={busy || otpCode.length !== 6}
-                    className="flex-1 inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white font-bold text-sm shadow-md disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                    {busy ? 'Creating workspace...' : 'Verify & create workspace'}
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <form onSubmit={handleSendOtp} className="space-y-5">
-                <div>
-                  <h2 className="text-2xl font-extrabold text-[#18181B]">Create your workspace</h2>
-                  <p className="text-sm text-[#52525B] mt-1">
-                    Six quick fields. We&apos;ll preload a menu you can edit immediately.
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label htmlFor="su-owner" className="block text-xs font-bold text-[#18181B]">
-                      Your name
-                    </label>
-                    <div className="relative mt-1">
-                      <User
-                        className="w-4 h-4 text-[#A1A1AA] absolute left-3 top-1/2 -translate-y-1/2"
-                        aria-hidden="true"
-                      />
-                      <input
-                        id="su-owner"
-                        required
-                        type="text"
-                        autoComplete="name"
-                        value={ownerName}
-                        onChange={(e) => setOwnerName(e.target.value)}
-                        placeholder="Priya Sharma"
-                        className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-[#F3D8D8] text-sm focus:outline-none focus:ring-2 focus:ring-[#DC2626]/25"
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <label htmlFor="su-email" className="block text-xs font-bold text-[#18181B]">
-                      Work email
-                    </label>
-                    <div className="relative mt-1">
-                      <Mail
-                        className="w-4 h-4 text-[#A1A1AA] absolute left-3 top-1/2 -translate-y-1/2"
-                        aria-hidden="true"
-                      />
-                      <input
-                        id="su-email"
-                        required
-                        type="email"
-                        autoComplete="email"
-                        value={ownerEmail}
-                        onChange={(e) => setOwnerEmail(e.target.value)}
-                        placeholder="owner@yourcafe.in"
-                        className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-[#F3D8D8] text-sm focus:outline-none focus:ring-2 focus:ring-[#DC2626]/25"
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <label htmlFor="su-pass" className="block text-xs font-bold text-[#18181B]">
-                      Password
-                    </label>
-                    <div className="relative mt-1">
-                      <Lock
-                        className="w-4 h-4 text-[#A1A1AA] absolute left-3 top-1/2 -translate-y-1/2"
-                        aria-hidden="true"
-                      />
-                      <input
-                        id="su-pass"
-                        required
-                        type="password"
-                        autoComplete="new-password"
-                        value={ownerPassword}
-                        onChange={(e) => setOwnerPassword(e.target.value)}
-                        placeholder="At least 4 characters"
-                        className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-[#F3D8D8] text-sm focus:outline-none focus:ring-2 focus:ring-[#DC2626]/25"
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <label htmlFor="su-rname" className="block text-xs font-bold text-[#18181B]">
-                      Restaurant name
-                    </label>
-                    <input
-                      id="su-rname"
-                      required
-                      type="text"
-                      autoComplete="organization"
-                      value={restName}
-                      onChange={(e) => setRestName(e.target.value)}
-                      placeholder="Bombay Spice House"
-                      className="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-[#F3D8D8] text-sm focus:outline-none focus:ring-2 focus:ring-[#DC2626]/25"
-                    />
-                  </div>
-                </div>
-
-                <div className="pt-4 border-t border-[#F3D8D8] space-y-2.5">
-                  <div>
-                    <span className="block text-xs font-bold text-[#18181B]">
-                      What kind of business is it?
-                    </span>
-                    <p className="text-[11px] text-[#52525B] mt-0.5">
-                      We&apos;ll preload a matching sample menu. You can edit or delete every dish.
-                    </p>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {BUSINESS_TYPES.map((type) => {
-                      const Icon = BUSINESS_ICONS[type.id];
-                      const selected = businessType === type.id;
-                      return (
-                        <button
-                          key={type.id}
-                          type="button"
-                          onClick={() => setBusinessType(type.id)}
-                          aria-pressed={selected}
-                          className={`p-2.5 rounded-xl border text-left transition-colors ${
-                            selected
-                              ? 'border-[#DC2626] bg-[#FEF2F2] ring-1 ring-[#DC2626]/20'
-                              : 'border-[#F3D8D8] bg-white hover:bg-[#FFFDFB]'
-                          }`}
-                        >
-                          <Icon
-                            className={`w-4 h-4 mb-1.5 ${selected ? 'text-[#DC2626]' : 'text-[#71717A]'}`}
-                            aria-hidden="true"
-                          />
-                          <span className="block text-xs font-bold text-[#18181B] leading-tight">
-                            {type.label}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="pt-4 border-t border-[#F3D8D8] space-y-2.5">
-                  <span className="block text-xs font-bold text-[#18181B]">Choose a plan</span>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    {SIGNUP_PLANS.map((tier) => {
-                      const meta = PLAN_PRICING[tier];
-                      const selected = plan === tier;
-                      return (
-                        <button
-                          key={tier}
-                          type="button"
-                          onClick={() => setPlan(tier)}
-                          aria-pressed={selected}
-                          className={`p-3 rounded-xl border text-left transition-colors ${
-                            selected
-                              ? 'bg-[#18181B] text-white border-[#18181B]'
-                              : 'bg-white text-[#18181B] border-[#F3D8D8] hover:bg-[#FEF2F2]'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="text-xs font-bold leading-tight">{meta.name}</span>
-                            {tier === 'starter' && (
-                              <span className={`text-[9px] font-bold uppercase ${selected ? 'text-emerald-300' : 'text-emerald-700'}`}>
-                                Free
-                              </span>
-                            )}
-                          </div>
-                          <div className={`text-sm font-extrabold mt-1 ${selected ? 'text-white' : 'text-[#18181B]'}`}>
-                            ₹{meta.monthly}
-                            <span className={`text-[10px] font-medium ${selected ? 'text-zinc-400' : 'text-[#71717A]'}`}>
-                              /mo
-                            </span>
-                          </div>
-                          <div className={`text-[10px] leading-tight mt-1 ${selected ? 'text-zinc-400' : 'text-[#71717A]'}`}>
-                            {tier === 'starter' ? '5 table QRs' : tier === 'pro' ? 'Unlimited tables' : 'Custom domain'}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="w-full inline-flex items-center justify-center gap-2 py-3.5 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white font-bold text-sm shadow-md transition-colors disabled:opacity-50"
-                >
-                  {busy ? 'Sending verification code...' : 'Continue — verify email'}
-                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-sm">
+          {step === 'form' ? (
+            <>
+              <button
+                type="button"
+                className="min-h-11 font-semibold text-rust underline underline-offset-4"
+                onClick={() => onModeChange(mode === 'signup' ? 'login' : 'signup')}
+              >
+                {mode === 'signup' ? 'I already have an account' : 'Create a free account'}
+              </button>
+              {mode === 'login' && (
+                <button type="button" className="min-h-11 font-semibold text-slate" onClick={() => go('forgot')}>
+                  Forgot password?
                 </button>
-
-                <p className="text-[11px] text-center text-[#71717A]">
-                  By continuing you agree to Qarvia&apos;s terms of service and privacy policy.
-                </p>
-
-                <div className="pt-2 border-t border-[#F3D8D8] flex items-center justify-center gap-2 text-xs text-[#52525B]">
-                  <span>Just looking around?</span>
-                  <button
-                    type="button"
-                    onClick={onTryDemo}
-                    className="inline-flex items-center gap-1.5 font-semibold text-[#18181B] hover:text-[#DC2626]"
-                  >
-                    <BarChart3 className="w-3.5 h-3.5" aria-hidden="true" />
-                    Open the demo
-                  </button>
-                </div>
-              </form>
-            )
+              )}
+            </>
           ) : (
-            <div className="space-y-6">
-              <form onSubmit={handleLoginSubmit} className="space-y-4 max-w-md">
-                <div>
-                  <h2 className="text-2xl font-extrabold text-[#18181B]">Welcome back</h2>
-                  <p className="text-sm text-[#52525B] mt-1">
-                    Sign in to manage your menu, tables, orders and payments.
-                  </p>
-                </div>
-
-                <div>
-                  <label htmlFor="li-email" className="block text-xs font-bold text-[#18181B]">
-                    Owner email
-                  </label>
-                  <div className="relative mt-1">
-                    <Mail
-                      className="w-4 h-4 text-[#A1A1AA] absolute left-3 top-1/2 -translate-y-1/2"
-                      aria-hidden="true"
-                    />
-                    <input
-                      id="li-email"
-                      required
-                      type="email"
-                      autoComplete="email"
-                      value={loginEmail}
-                      onChange={(e) => setLoginEmail(e.target.value)}
-                      placeholder="owner@yourrestaurant.in"
-                      className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-[#F3D8D8] text-sm focus:outline-none focus:ring-2 focus:ring-[#DC2626]/25"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label htmlFor="li-pass" className="block text-xs font-bold text-[#18181B]">
-                    Password
-                  </label>
-                  <div className="relative mt-1">
-                    <Lock
-                      className="w-4 h-4 text-[#A1A1AA] absolute left-3 top-1/2 -translate-y-1/2"
-                      aria-hidden="true"
-                    />
-                    <input
-                      id="li-pass"
-                      required
-                      type="password"
-                      autoComplete="current-password"
-                      value={loginPassword}
-                      onChange={(e) => setLoginPassword(e.target.value)}
-                      placeholder="Enter your password"
-                      className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-[#F3D8D8] text-sm focus:outline-none focus:ring-2 focus:ring-[#DC2626]/25"
-                    />
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="w-full py-3 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white font-bold text-sm shadow-sm transition-colors disabled:opacity-50"
-                >
-                  {busy ? 'Signing in...' : 'Sign in to dashboard'}
-                </button>
-              </form>
-
-              <div className="pt-5 border-t border-[#F3D8D8] rounded-2xl bg-[#FFFDFB] p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-                <div className="flex items-start gap-3">
-                  <span className="p-2 rounded-xl bg-white border border-[#F3D8D8] text-[#DC2626]">
-                    <Globe className="w-5 h-5" aria-hidden="true" />
-                  </span>
-                  <div>
-                    <div className="text-sm font-bold text-[#18181B]">Just looking around?</div>
-                    <p className="text-xs text-[#52525B]">
-                      Open a randomized demo workspace with QR codes and checkout.
-                    </p>
-                  </div>
-                </div>
+            <>
+              <button type="button" className="min-h-11 font-semibold text-slate" onClick={() => go('form')}>
+                Go back
+              </button>
+              {(step === 'code' || step === 'reset') && !verified && (
                 <button
                   type="button"
-                  onClick={onTryDemo}
-                  className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#18181B] hover:bg-zinc-800 text-white text-xs font-semibold"
+                  className="min-h-11 font-semibold text-rust"
+                  disabled={busy}
+                  onClick={() => void run(() => sendCode(step === 'reset'))}
                 >
-                  <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
-                  Try demo
+                  Send a new code
                 </button>
-              </div>
-            </div>
+              )}
+            </>
           )}
         </div>
+
+        {step === 'form' && browserOnly.length > 0 && (
+          <section className="space-y-3 rounded-2xl border border-line bg-white p-5">
+            <h2 className="flex items-center gap-2 text-lg font-bold">
+              <HardDrive className="h-5 w-5 text-rust" aria-hidden="true" />
+              Saved in this browser
+            </h2>
+            <p className="text-sm text-slate">
+              These were made before accounts existed, so guests on other phones cannot open them. Create an account
+              with the same email and the menu comes with you.
+            </p>
+            {browserOnly.map((r) => (
+              <button key={r.id} type="button" className="m-ghost w-full" onClick={() => onDone(r.slug)}>
+                Open {r.name}
+              </button>
+            ))}
+          </section>
+        )}
+        <button type="button" onClick={onTryDemo} className="m-ghost w-full lg:hidden">
+          <Play className="h-4 w-4" aria-hidden="true" /> Try the demo
+        </button>
       </div>
     </div>
   );
+}
+
+function Field({ label, id, children }: { label: string; id: string; children: ReactNode }) {
+  return (
+    <div>
+      <label className="m-label" htmlFor={id}>
+        {label}
+      </label>
+      {children}
+    </div>
+  );
+}
+
+function Note({ children }: { children: ReactNode }) {
+  return <p className="m-note">{children}</p>;
 }

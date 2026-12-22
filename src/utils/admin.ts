@@ -6,11 +6,10 @@ export const ADMIN_LOGIN_URL = `https://${ADMIN_HOSTNAME}`;
 export const ADMIN_SECTIONS: AdminSection[] = [
   'overview',
   'restaurants',
+  'users',
   'orders',
-  'payments',
-  'domains',
-  'calls',
-  'settings',
+  'requests',
+  'activity',
 ];
 
 export function parseAdminSection(value?: string): AdminSection | undefined {

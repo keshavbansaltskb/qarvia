@@ -28,9 +28,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       throw new ApiError(503, 'Accounts are not available yet. Please try again later.', 'not_configured');
     }
     const ip = clientIp(req);
-    await rateLimit(sb, 'login-ip', ip, 40, 900);
-    await rateLimit(sb, 'login-email', `${email}|${ip}`, 10, 900);
-    await rateLimit(sb, 'login-account', email, 60, 900);
+    await Promise.all([
+      rateLimit(sb, 'login-ip', ip, 40, 900),
+      rateLimit(sb, 'login-email', `${email}|${ip}`, 10, 900),
+      rateLimit(sb, 'login-account', email, 60, 900),
+    ]);
 
     const { data, error } = await sb
       .from('restaurants')

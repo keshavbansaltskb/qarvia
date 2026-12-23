@@ -107,29 +107,35 @@ async function listStaff(sb: SupabaseClient, restaurantId: string) {
   };
 }
 
-async function readState(sb: SupabaseClient, member: Member) {
-  const { row, role } = member;
-  const owner = role === 'owner';
-  let ordersQuery = sb.from('table_orders').select('*').eq('restaurant_id', row.id);
-  let callsQuery = sb.from('waiter_calls').select('*').eq('restaurant_id', row.id);
+async function readState(sb: SupabaseClient, session: Session | null) {
+  if (!session || session.kind === 'admin') {
+    throw new ApiError(401, 'Please log in again.', 'signed_out');
+  }
+  const { restaurantId } = session;
+  const owner = session.kind === 'owner';
+  let ordersQuery = sb.from('table_orders').select('*').eq('restaurant_id', restaurantId);
+  let callsQuery = sb.from('waiter_calls').select('*').eq('restaurant_id', restaurantId);
   if (!owner) {
     // Staff see today's work, not the restaurant's full history.
     const since = new Date(Date.now() - 24 * 60 * 60_000).toISOString();
     ordersQuery = ordersQuery.gte('created_at', since);
     callsQuery = callsQuery.gte('created_at', since);
   }
-  const [orders, calls, payments, team] = await Promise.all([
+  // Asked together to save a trip to the database. When the session turns out to
+  // be old, loadMember throws and nothing that was read is sent.
+  const [{ row, role }, orders, calls, payments, team] = await Promise.all([
+    loadMember(sb, session),
     ordersQuery.order('created_at', { ascending: false }).limit(HISTORY_LIMIT),
     callsQuery.order('created_at', { ascending: false }).limit(HISTORY_LIMIT),
     owner
       ? sb
           .from('payments')
           .select('*')
-          .eq('restaurant_id', row.id)
+          .eq('restaurant_id', restaurantId)
           .order('paid_at', { ascending: false })
           .limit(HISTORY_LIMIT)
       : Promise.resolve({ data: [], error: null }),
-    owner ? listStaff(sb, row.id) : Promise.resolve({ ready: true, staff: [] }),
+    owner ? listStaff(sb, restaurantId) : Promise.resolve({ ready: true, staff: [] }),
   ]);
   fail(orders.error || calls.error || payments.error);
   return {
@@ -253,9 +259,11 @@ async function createRestaurant(sb: SupabaseClient, req: ApiRequest, payload: Js
 async function insertOrder(sb: SupabaseClient, req: ApiRequest, payload: Json) {
   const { restaurant, table } = await requireGuestTable(sb, payload);
   const busy = 'You have placed many orders in a short time. Please wait a few minutes or call a waiter.';
-  await rateLimit(sb, 'order-table', `${restaurant.id}:${table.id}`, 15, 300, busy);
-  // Generous, because a whole restaurant can share one Wi-Fi address.
-  await rateLimit(sb, 'order-ip', clientIp(req), 120, 300, busy);
+  await Promise.all([
+    rateLimit(sb, 'order-table', `${restaurant.id}:${table.id}`, 15, 300, busy),
+    // Generous, because a whole restaurant can share one Wi-Fi address.
+    rateLimit(sb, 'order-ip', clientIp(req), 120, 300, busy),
+  ]);
 
   const lines = Array.isArray(payload.items) ? payload.items : [];
   if (lines.length === 0) throw new ApiError(400, 'Add at least one dish to the order.');
@@ -322,8 +330,10 @@ async function insertOrder(sb: SupabaseClient, req: ApiRequest, payload: Json) {
 async function insertCall(sb: SupabaseClient, req: ApiRequest, payload: Json) {
   const { restaurant, table } = await requireGuestTable(sb, payload);
   const busy = 'Your waiter already has your call. Please give them a moment.';
-  await rateLimit(sb, 'call-table', `${restaurant.id}:${table.id}`, 6, 300, busy);
-  await rateLimit(sb, 'call-ip', clientIp(req), 60, 300, busy);
+  await Promise.all([
+    rateLimit(sb, 'call-table', `${restaurant.id}:${table.id}`, 6, 300, busy),
+    rateLimit(sb, 'call-ip', clientIp(req), 60, 300, busy),
+  ]);
   const row: CallRow = {
     id: crypto.randomUUID(),
     restaurant_id: restaurant.id,
@@ -395,8 +405,10 @@ async function settleOrders(
 
 async function recordPayment(sb: SupabaseClient, req: ApiRequest, payload: Json) {
   const { restaurant, table } = await requireGuestTable(sb, payload);
-  await rateLimit(sb, 'pay-table', `${restaurant.id}:${table.id}`, 12, 600);
-  await rateLimit(sb, 'pay-ip', clientIp(req), 80, 600);
+  await Promise.all([
+    rateLimit(sb, 'pay-table', `${restaurant.id}:${table.id}`, 12, 600),
+    rateLimit(sb, 'pay-ip', clientIp(req), 80, 600),
+  ]);
   const base = {
     id: crypto.randomUUID(),
     restaurant_id: restaurant.id,
@@ -773,8 +785,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       if (!readBearerToken(req)) {
         return res.status(200).json({ ok: true, configured: true, restaurants: [] });
       }
-      const member = await loadMember(sb, await getSession(req, sb));
-      return res.status(200).json(await readState(sb, member));
+      return res.status(200).json(await readState(sb, await getSession(req, sb)));
     }
     if (req.method !== 'POST') throw new ApiError(405, 'Method not allowed');
     if (!sb) {

@@ -268,10 +268,16 @@ export function useRestaurantStore() {
 
   /**
    * Sends one change to the server, in order. The screen may already show it;
-   * if the server says no, the real data is loaded back and the reason shown.
+   * if the server says no, "undo" takes it back at once, the reason is shown and
+   * the real data is loaded.
    */
   const send = useCallback(
-    <T,>(action: string, payload: unknown, onDone?: (data: T) => void): Promise<T | null> => {
+    <T,>(
+      action: string,
+      payload: unknown,
+      onDone?: (data: T) => void,
+      undo?: (prev: Workspace) => Workspace
+    ): Promise<T | null> => {
       writes.current.pending += 1;
       const run = queue.current.then(async () => {
         try {
@@ -287,6 +293,7 @@ export function useRestaurantStore() {
             signOut();
             toast.info('Your session has ended. Please log in again.');
           } else {
+            if (undo) updateCloud(undo);
             toast.error(errorText(err));
             void refresh();
           }
@@ -296,7 +303,7 @@ export function useRestaurantStore() {
       queue.current = run;
       return run;
     },
-    [refresh, signOut]
+    [refresh, signOut, updateCloud]
   );
 
   const isLocal = useCallback(
@@ -338,6 +345,9 @@ export function useRestaurantStore() {
       if (!current || current.id !== restaurantId) return false;
       const patch = build(current);
       if (!patch) return false;
+      const before = Object.fromEntries(
+        Object.keys(patch).map((key) => [key, current[key as keyof Restaurant]])
+      ) as Partial<Restaurant>;
       updateCloud((prev) => ({ ...prev, restaurant: { ...prev.restaurant, ...patch } }));
       const data = await send<{ restaurant: Restaurant }>(
         'update_restaurant',
@@ -347,7 +357,8 @@ export function useRestaurantStore() {
           if (writes.current.pending === 0) {
             updateCloud((prev) => ({ ...prev, restaurant: saved.restaurant }));
           }
-        }
+        },
+        (prev) => ({ ...prev, restaurant: { ...prev.restaurant, ...before } })
       );
       if (data && success) toast.success(success);
       return Boolean(data);
@@ -464,8 +475,12 @@ export function useRestaurantStore() {
           updateLocal((prev) => ({ ...prev, orders: change(prev.orders) }));
           return;
         }
+        const old = cloudRef.current?.orders.find((o) => o.id === orderId)?.status;
         updateCloud((prev) => ({ ...prev, orders: change(prev.orders) }));
-        await send('update_order_status', { orderId, status: orderStatus });
+        await send('update_order_status', { orderId, status: orderStatus }, undefined, (prev) => ({
+          ...prev,
+          orders: prev.orders.map((o) => (o.id === orderId && old ? { ...o, status: old } : o)),
+        }));
       },
 
       setCallStatus: async (callId: string, callStatus: WaiterCallStatus): Promise<void> => {
@@ -475,8 +490,12 @@ export function useRestaurantStore() {
           updateLocal((prev) => ({ ...prev, waiterCalls: change(prev.waiterCalls) }));
           return;
         }
+        const old = cloudRef.current?.waiterCalls.find((c) => c.id === callId)?.status;
         updateCloud((prev) => ({ ...prev, waiterCalls: change(prev.waiterCalls) }));
-        await send('update_call_status', { callId, status: callStatus });
+        await send('update_call_status', { callId, status: callStatus }, undefined, (prev) => ({
+          ...prev,
+          waiterCalls: prev.waiterCalls.map((c) => (c.id === callId && old ? { ...c, status: old } : c)),
+        }));
       },
 
       deleteOrder: async (orderId: string): Promise<void> => {
@@ -486,8 +505,13 @@ export function useRestaurantStore() {
           toast.success('Order removed.');
           return;
         }
+        const old = cloudRef.current?.orders ?? [];
         updateCloud((prev) => ({ ...prev, orders: change(prev.orders) }));
-        if (await send('delete_order', { orderId })) toast.success('Order removed.');
+        const undo = (prev: Workspace) => ({
+          ...prev,
+          orders: [...old.filter((o) => o.id === orderId), ...change(prev.orders)],
+        });
+        if (await send('delete_order', { orderId }, undefined, undo)) toast.success('Order removed.');
       },
 
       reviewPayment: async (paymentId: string, verdict: 'verified' | 'rejected'): Promise<void> => {
@@ -510,8 +534,17 @@ export function useRestaurantStore() {
           toast.success(done);
           return;
         }
+        const old = cloudRef.current;
         updateCloud(apply);
-        if (await send('update_payment_verification', { paymentId, verificationStatus: verdict })) {
+        const undo = (prev: Workspace) => ({
+          ...prev,
+          payments: prev.payments.map((p) => old?.payments.find((o) => o.id === p.id && p.id === paymentId) ?? p),
+          orders: prev.orders.map((o) => {
+            const was = old?.orders.find((x) => x.id === o.id);
+            return was ? { ...o, paid: was.paid, paymentId: was.paymentId } : o;
+          }),
+        });
+        if (await send('update_payment_verification', { paymentId, verificationStatus: verdict }, undefined, undo)) {
           toast.success(done);
         }
       },
@@ -530,11 +563,24 @@ export function useRestaurantStore() {
           toast.success('Bill settled.');
           return;
         }
-        const data = await send<{ payment: PaymentRecord }>('settle_table', { tableId, method });
-        if (data) {
-          toast.success('Bill settled.');
-          void refresh();
-        }
+        const covered = cloudRef.current
+          ? localBill(cloudRef.current, id, tableId, method, 0, undefined, 'verified')?.orderIds ?? []
+          : [];
+        const mark = (paid: boolean, paymentId?: string, ids = covered) => (prev: Workspace) => ({
+          ...prev,
+          orders: prev.orders.map((o) => (ids.includes(o.id) ? { ...o, paid, paymentId } : o)),
+        });
+        updateCloud(mark(true));
+        const data = await send<{ payment: PaymentRecord }>(
+          'settle_table',
+          { tableId, method },
+          ({ payment }) => {
+            updateCloud(mark(true, payment.id, payment.orderIds));
+            updateCloud((prev) => ({ ...prev, payments: [payment, ...prev.payments] }));
+          },
+          mark(false)
+        );
+        if (data) toast.success('Bill settled.');
       },
 
       addStaff: async (name: string, role: StaffRole) => {
@@ -548,8 +594,9 @@ export function useRestaurantStore() {
         (await send<{ staffToken: string }>('reset_staff_link', { staffId }))?.staffToken ?? null,
 
       removeStaff: async (staffId: string) => {
-        if (await send('remove_staff', { staffId })) {
-          updateCloud((prev) => ({ ...prev, staff: prev.staff.filter((s) => s.id !== staffId) }));
+        const old = cloudRef.current?.staff ?? [];
+        updateCloud((prev) => ({ ...prev, staff: prev.staff.filter((s) => s.id !== staffId) }));
+        if (await send('remove_staff', { staffId }, undefined, (prev) => ({ ...prev, staff: old }))) {
           toast.success('Staff member removed. Their link no longer works.');
         }
       },
@@ -750,7 +797,7 @@ export type WorkspaceActions = ReturnType<typeof useRestaurantStore>['actions'];
 export type LocalGuest = ReturnType<typeof useRestaurantStore>['localGuest'];
 
 function localBill(
-  state: LocalState,
+  state: Pick<LocalState, 'orders' | 'payments'>,
   restaurantId: string,
   tableId: string,
   method: PaymentMethod,

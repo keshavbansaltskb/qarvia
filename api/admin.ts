@@ -78,10 +78,13 @@ async function viewRestaurants(sb: SupabaseClient, params: URLSearchParams) {
     }
     return query.order('created_at', { ascending: false }).limit(500);
   };
-  let result = await load(`${RESTAURANT_COLUMNS}, settings, auth_provider, last_login_at`);
+  const [full, usage] = await Promise.all([
+    load(`${RESTAURANT_COLUMNS}, settings, auth_provider, last_login_at`),
+    usageById(sb),
+  ]);
+  let result = full;
   if (isMissingSchema(result.error)) result = await load(RESTAURANT_COLUMNS);
   if (result.error) throw result.error;
-  const usage = await usageById(sb);
   return {
     ok: true,
     migrated: usage !== null,
@@ -106,7 +109,7 @@ async function viewRestaurants(sb: SupabaseClient, params: URLSearchParams) {
 
 async function viewOverview(sb: SupabaseClient) {
   const month = new Date(Date.now() - 30 * 86_400_000).toISOString();
-  const [restaurants, newRestaurants, orders, orders30d, calls30d, plans, requests] =
+  const [restaurants, newRestaurants, orders, orders30d, calls30d, plans, requests, suspended] =
     await Promise.all([
       count(sb, 'restaurants'),
       count(sb, 'restaurants', month),
@@ -115,12 +118,9 @@ async function viewOverview(sb: SupabaseClient) {
       count(sb, 'waiter_calls', month),
       sb.from('restaurants').select('plan, status').neq('plan', 'starter').limit(1000),
       sb.from('upgrade_requests').select('id', { count: 'exact', head: true }).eq('status', 'new'),
+      sb.from('restaurants').select('id', { count: 'exact', head: true }).eq('status', 'suspended'),
     ]);
   if (plans.error) throw plans.error;
-  const suspended = await sb
-    .from('restaurants')
-    .select('id', { count: 'exact', head: true })
-    .eq('status', 'suspended');
   if (suspended.error) throw suspended.error;
   return {
     ok: true,
@@ -140,12 +140,12 @@ async function viewOverview(sb: SupabaseClient) {
 
 async function viewUsers(sb: SupabaseClient, params: URLSearchParams) {
   const q = searchTerm(params.get('q'));
-  const owners = await viewRestaurants(sb, params);
   let staffQuery = sb
     .from('staff_members')
     .select('id, restaurant_id, name, role, created_at, last_seen_at');
   if (q) staffQuery = staffQuery.ilike('name', `%${q}%`);
-  const [staff, names] = await Promise.all([
+  const [owners, staff, names] = await Promise.all([
+    viewRestaurants(sb, params),
     staffQuery.order('created_at', { ascending: false }).limit(500),
     restaurantNames(sb),
   ]);

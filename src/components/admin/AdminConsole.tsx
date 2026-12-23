@@ -102,7 +102,14 @@ interface Pending {
   danger: boolean;
   body: Record<string, unknown>;
   done: string;
+  /** Shows the change at once. It is taken back when the server says no. */
+  change: (data: AdminData) => AdminData;
 }
+
+const changeRestaurant = (id: string, patch: Partial<AdminRestaurant>) => (data: AdminData) => ({
+  ...data,
+  restaurants: data.restaurants?.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+});
 
 function readToken() {
   try {
@@ -152,10 +159,12 @@ function Console({
 }) {
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
-  const [loaded, setLoaded] = useState<{ key: string; data: AdminData } | null>(null);
+  /** Every section seen so far, so going back to one shows it at once while it refreshes. */
+  const [loaded, setLoaded] = useState<Record<string, AdminData>>({});
   const [error, setError] = useState('');
   const [pending, setPending] = useState<Pending | null>(null);
-  const [busy, setBusy] = useState(false);
+  /** Ids being saved: their buttons wait, the rest of the page does not. */
+  const [saving, setSaving] = useState<string[]>([]);
   const [leaving, setLeaving] = useState(false);
   const latest = useRef(0);
   const key = `${section}:${search}`;
@@ -171,7 +180,7 @@ function Console({
     setError('');
     try {
       const data = await api<AdminData>(`/api/admin?${new URLSearchParams({ view: section, q: search })}`, { token });
-      if (request === latest.current) setLoaded({ key: `${section}:${search}`, data });
+      if (request === latest.current) setLoaded((prev) => ({ ...prev, [`${section}:${search}`]: data }));
     } catch (err) {
       if (request !== latest.current) return;
       if (err instanceof ApiFailure && (err.status === 401 || err.status === 403)) {
@@ -181,24 +190,33 @@ function Console({
     }
   }, [section, search, token, onSignOut]);
 
+  const loadRef = useRef(load);
   useEffect(() => {
+    loadRef.current = load;
     void load();
   }, [load]);
 
-  const save = async (body: Record<string, unknown>, done: string) => {
-    setBusy(true);
+  const save = async ({ body, done, change }: Pick<Pending, 'body' | 'done' | 'change'>) => {
+    const id = String(body.requestId ?? body.restaurantId);
+    if (saving.includes(id)) return;
+    setSaving((prev) => [...prev, id]);
+    // A list that was asked for before this change must not overwrite it.
+    latest.current += 1;
+    const before = loaded[key];
+    if (before) setLoaded((prev) => ({ ...prev, [key]: change(prev[key] ?? before) }));
     try {
       await api('/api/admin', { token, body });
       toast.success(done);
-      await load();
     } catch (err) {
+      if (before) setLoaded((prev) => ({ ...prev, [key]: before }));
       toast.error(errorText(err));
     } finally {
-      setBusy(false);
+      setSaving((prev) => prev.filter((other) => other !== id));
+      void loadRef.current();
     }
   };
 
-  const data = loaded?.key === key ? loaded.data : null;
+  const data = loaded[key] ?? null;
 
   return (
     <div className="min-h-screen">
@@ -277,7 +295,7 @@ function Console({
         {data?.totals && <Overview totals={data.totals} onSection={onSection} />}
         {data?.restaurants && (
           <List items={data.restaurants} empty="No restaurants found.">
-            {(r) => <RestaurantRow key={r.id} r={r} busy={busy} onAsk={setPending} />}
+            {(r) => <RestaurantRow key={r.id} r={r} busy={saving.includes(r.id)} onAsk={setPending} />}
           </List>
         )}
         {data?.users && (
@@ -354,9 +372,16 @@ function Console({
                       type="button"
                       className="m-chip capitalize"
                       aria-pressed={request.status === status}
-                      disabled={busy || request.status === status}
+                      disabled={saving.includes(request.id) || request.status === status}
                       onClick={() =>
-                        void save({ action: 'update_request_status', requestId: request.id, status }, `Marked as ${status}.`)
+                        void save({
+                          body: { action: 'update_request_status', requestId: request.id, status },
+                          done: `Marked as ${status}.`,
+                          change: (all) => ({
+                            ...all,
+                            requests: all.requests?.map((r) => (r.id === request.id ? { ...r, status } : r)),
+                          }),
+                        })
                       }
                     >
                       {status}
@@ -377,7 +402,7 @@ function Console({
                 </div>
                 <div className="break-all text-sm text-slate">{entry.adminEmail}</div>
                 <div className="text-sm text-slate sm:text-right">
-                  <div className={entry.outcome === 'ok' || entry.outcome === 'success' ? '' : 'font-bold text-red-800'}>
+                  <div className={entry.outcome === 'done' ? '' : 'font-bold text-red-800'}>
                     {entry.outcome}
                   </div>
                   {new Date(entry.createdAt).toLocaleString()}
@@ -406,7 +431,7 @@ function Console({
         onConfirm={() => {
           const ask = pending;
           setPending(null);
-          if (ask) void save(ask.body, ask.done);
+          if (ask) void save(ask);
         }}
       />
     </div>
@@ -478,6 +503,7 @@ function RestaurantRow({ r, busy, onAsk }: { r: AdminRestaurant; busy: boolean; 
       danger: down,
       body: { action: 'set_plan', restaurantId: r.id, plan },
       done: `${r.name} is on ${PLAN_NAMES[plan]}.`,
+      change: changeRestaurant(r.id, { plan }),
     });
   };
   const askDomain = (status: DomainStatus) =>
@@ -491,6 +517,7 @@ function RestaurantRow({ r, busy, onAsk }: { r: AdminRestaurant; busy: boolean; 
       danger: status !== 'verified',
       body: { action: 'set_domain_status', restaurantId: r.id, status },
       done: 'Domain updated.',
+      change: changeRestaurant(r.id, { domainStatus: status }),
     });
 
   return (
@@ -573,6 +600,7 @@ function RestaurantRow({ r, busy, onAsk }: { r: AdminRestaurant; busy: boolean; 
               danger: !suspended,
               body: { action: 'set_status', restaurantId: r.id, status: suspended ? 'active' : 'suspended' },
               done: suspended ? `${r.name} is open again.` : `${r.name} is suspended.`,
+              change: changeRestaurant(r.id, { status: suspended ? 'active' : 'suspended' }),
             })
           }
         >

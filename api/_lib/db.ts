@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
-const SLOW_MS = 100;
+const SLOW_MS = 5;
 
 /** Slow queries go to the log, without the address: it can hold emails. */
 const timedFetch: typeof fetch = async (input, init) => {

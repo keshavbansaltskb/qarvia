@@ -7,6 +7,7 @@ import { MenuPreview } from '../guest/MenuPreview';
 import type { LegalDoc, PlanTier } from '../types';
 import { openUpgrade } from '../utils/upgrade';
 import { BrandLogo } from './BrandLogo';
+import { ContactSection, DesignsSection, PlanTable, RolesSection } from './HomeSections';
 import { ComingSoonTag } from './Locked';
 
 interface MainWebsiteProps {
@@ -57,6 +58,26 @@ const FAQS = [
   {
     q: 'Where does the guest’s money go?',
     a: 'Straight to your UPI ID. Qarvia does not hold it and takes no commission. You check the UTR number in your bank app and confirm the payment.',
+  },
+  {
+    q: 'Do I have to print new QR codes when the menu changes?',
+    a: 'No. A printed code always opens the menu as it is now, whether you change a price, a dish or the whole design.',
+  },
+  {
+    q: 'Can someone order from home with a photo of the QR code?',
+    a: 'The code opens the menu for that table, so a photo of it would work. Every order shows its table number, and your kitchen accepts it before cooking. If a code is misused, delete the table and print a new one.',
+  },
+  {
+    q: 'What happens if the internet stops?',
+    a: 'New orders cannot arrive until it is back, so keep another way to take orders. Orders that were already placed stay saved.',
+  },
+  {
+    q: 'Does Qarvia give a tax invoice?',
+    a: 'No. It adds the tax rate you set to the bill and prints a receipt. Tax invoices and filings stay with you.',
+  },
+  {
+    q: 'Can I leave and have my data deleted?',
+    a: 'Yes. Write to info@keshavbansal.in from the email you signed up with, and we delete the account and its data.',
   },
   {
     q: 'What does my staff need?',
@@ -177,6 +198,9 @@ export function MainWebsite({ ownName, onStart, onLogin, onTryDemo, onAdmin, onL
         </div>
       </section>
 
+      <RolesSection />
+      <DesignsSection current={design.id} onPick={setDesign} />
+
       <section id="pricing" className="mx-auto max-w-7xl scroll-mt-16 px-4 py-16 sm:px-6 lg:px-8 lg:py-24">
         <h2 className="text-4xl font-extrabold tracking-tight sm:text-5xl">Start free. Ask us for more.</h2>
         <p className="mt-3 max-w-xl text-lg text-slate">
@@ -196,7 +220,7 @@ export function MainWebsite({ ownName, onStart, onLogin, onTryDemo, onAdmin, onL
                 </div>
                 <p className="mt-4 text-5xl font-extrabold tracking-tight" style={{ fontFamily: 'var(--font-body)' }}>
                   ₹{PLAN_PRICES[tier]}
-                  <span className="text-base font-semibold"> a month</span>
+                  <span className="ml-1.5 text-base font-semibold tracking-normal">a month</span>
                 </p>
                 <ul className="mt-6 flex-1 space-y-2.5">
                   {features.map((feature) => (
@@ -219,9 +243,10 @@ export function MainWebsite({ ownName, onStart, onLogin, onTryDemo, onAdmin, onL
             );
           })}
         </div>
+        <PlanTable />
       </section>
 
-      <section id="faq" className="border-t border-line bg-white py-16 lg:py-24">
+      <section id="faq" className="scroll-mt-16 border-t border-line bg-white py-16 lg:py-24">
         <div className="mx-auto grid max-w-7xl gap-10 px-4 sm:px-6 lg:grid-cols-[1fr_1.6fr] lg:px-8">
           <h2 className="text-4xl font-extrabold leading-tight tracking-tight">Before you print the QR codes</h2>
           <div className="divide-y divide-line border-y border-line">
@@ -237,6 +262,8 @@ export function MainWebsite({ ownName, onStart, onLogin, onTryDemo, onAdmin, onL
           </div>
         </div>
       </section>
+
+      <ContactSection start={start} onStart={onStart} />
 
       <footer className="bg-ink text-white">
         <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">

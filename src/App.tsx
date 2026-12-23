@@ -216,7 +216,9 @@ export function App() {
               <div className="hidden items-center gap-7 text-sm font-semibold text-slate md:flex">
                 <a href="#how" className="hover:text-ink">How it works</a>
                 <a href="#designs" className="hover:text-ink">Menu designs</a>
+                <a href="#roles" className="hover:text-ink">Who uses it</a>
                 <a href="#pricing" className="hover:text-ink">Pricing</a>
+                <a href="#faq" className="hover:text-ink">Questions</a>
               </div>
             )}
             <div className="flex items-center gap-2">

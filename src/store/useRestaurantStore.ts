@@ -601,7 +601,7 @@ export function useRestaurantStore() {
         }
       },
     };
-  }, [isLocal, patchRestaurant, refresh, send, updateCloud, updateLocal]);
+  }, [isLocal, patchRestaurant, send, updateCloud, updateLocal]);
 
   /* ---------------------------------------------------------------- */
   /* The guest side of a workspace that lives only in this browser     */

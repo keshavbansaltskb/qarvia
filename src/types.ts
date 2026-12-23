@@ -161,6 +161,15 @@ export interface StaffMember {
   lastSeenAt?: string;
 }
 
+/** News from the platform team about this restaurant. */
+export interface Notice {
+  id: number;
+  title: string;
+  text: string;
+  createdAt: string;
+  read: boolean;
+}
+
 export type AdminSection =
   | 'overview'
   | 'restaurants'

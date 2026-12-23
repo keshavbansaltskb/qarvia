@@ -11,6 +11,7 @@ import type {
   PaymentMethod,
   PaymentRecord,
   Restaurant,
+  Notice,
   StaffMember,
   StaffRole,
   TableConfig,
@@ -31,6 +32,7 @@ export interface Workspace {
   payments: PaymentRecord[];
   staff: StaffMember[];
   staffReady: boolean;
+  notices: Notice[];
 }
 
 interface LocalState {
@@ -72,9 +74,12 @@ const LOCAL_KEY = 'qarvia_saas_v3';
 const TOKEN_KEY = 'qarvia_owner_v4';
 const OLD_SESSION_KEY = 'qarvia_session_v3';
 const POLL_MS = 5000;
+/** A tab in the background still rings, it only asks less often. */
+const HIDDEN_POLL_MS = 20_000;
 /** Tables a new restaurant starts with. The owner adds the rest. */
 const STARTER_TABLES = 5;
 
+const NO_NOTICES: Notice[] = [];
 const EMPTY_LOCAL: LocalState = { restaurants: [], orders: [], waiterCalls: [], payments: [] };
 
 function readLocal(): LocalState {
@@ -202,6 +207,7 @@ export function useRestaurantStore() {
         payments?: PaymentRecord[];
         staff?: StaffMember[];
         staffReady?: boolean;
+        notices?: Notice[];
       }>('/api/state', { token: usedToken });
       if (tokenRef.current !== usedToken) return;
       const restaurant = data.restaurants?.[0];
@@ -217,6 +223,7 @@ export function useRestaurantStore() {
         payments: data.payments ?? [],
         staff: data.staff ?? [],
         staffReady: data.staffReady !== false,
+        notices: data.notices ?? NO_NOTICES,
       };
       setCloud(cloudRef.current);
       setStatus('ready');
@@ -234,10 +241,17 @@ export function useRestaurantStore() {
   useEffect(() => {
     if (!token) return;
     void refresh();
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') void refresh();
+    let last = Date.now();
+    const load = () => {
+      last = Date.now();
+      void refresh();
     };
-    const timer = window.setInterval(onVisible, POLL_MS);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') load();
+    };
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible' || Date.now() - last >= HIDDEN_POLL_MS) load();
+    }, POLL_MS);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       window.clearInterval(timer);
@@ -592,6 +606,13 @@ export function useRestaurantStore() {
         return data.staffToken;
       },
 
+      readNotices: async (): Promise<void> => {
+        const upTo = Math.max(0, ...(cloudRef.current?.notices ?? []).map((n) => n.id));
+        if (!upTo) return;
+        updateCloud((prev) => ({ ...prev, notices: prev.notices.map((n) => ({ ...n, read: true })) }));
+        await send('read_notices', { upTo });
+      },
+
       resetStaffLink: async (staffId: string) =>
         (await send<{ staffToken: string }>('reset_staff_link', { staffId }))?.staffToken ?? null,
 
@@ -683,7 +704,7 @@ export function useRestaurantStore() {
   const signIn = useCallback(
     (ownerToken: string, restaurant?: Restaurant) => {
       cloudRef.current = restaurant
-        ? { restaurant, orders: [], waiterCalls: [], payments: [], staff: [], staffReady: true }
+        ? { restaurant, orders: [], waiterCalls: [], payments: [], staff: [], staffReady: true, notices: NO_NOTICES }
         : null;
       setCloud(cloudRef.current);
       setStatus(restaurant ? 'ready' : 'loading');
@@ -773,6 +794,7 @@ export function useRestaurantStore() {
         payments: local.payments.filter(mine),
         staff: [],
         staffReady: true,
+        notices: NO_NOTICES,
       };
     },
     [local]

@@ -35,7 +35,7 @@ const PRIVACY: Section[] = [
         <li>Your menu, tables, settings and the UPI ID your guests pay to.</li>
         <li>Your own Razorpay keys, if you connect card payments. We never show the secret key again.</li>
         <li>The names and roles of the staff you add, and when they last opened their board.</li>
-        <li>When you last signed in.</li>
+        <li>When you last signed in, and the messages we send you in the dashboard.</li>
         <li>The name, email, phone number and message you send when you ask for an upgrade.</li>
       </ul>
     ),
@@ -281,7 +281,7 @@ export function LegalPage({ doc, onOpen }: { doc: LegalDoc; onOpen: (doc: LegalD
       <h1 className="text-4xl font-extrabold tracking-tight sm:text-6xl">{title}</h1>
       <p className="mt-4 text-lg text-slate">{intro}</p>
       <p className="mt-2 text-sm text-slate">
-        Last updated <time dateTime="2026-12-22">22 December 2026</time>
+        Last updated <time dateTime="2026-12-23">23 December 2026</time>
       </p>
       <div className="mt-10 divide-y divide-line border-y border-line">
         {sections.map((section) => (

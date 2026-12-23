@@ -734,3 +734,51 @@ describe('database setup', () => {
     }
   });
 });
+
+describe('notices from the platform team', () => {
+  it('tells only the restaurant concerned, without naming the admin', async () => {
+    const [mine, other] = [await signUp('news@example.com', 'News Cafe'), await signUp('quiet@example.com', 'Quiet Cafe')];
+    const admin = await adminToken();
+    const change = (body: Record<string, unknown>) => call(adminHandler, { token: admin, body: { restaurantId: mine.id, ...body } });
+    const state = async (token: string) => (await call(stateHandler, { token })).body;
+    expect((await state(mine.token)).notices).toEqual([]);
+
+    await call(platformHandler, {
+      token: mine.token,
+      body: { action: 'upgrade_request', name: 'Owner', email: 'news@example.com', plan: 'pro' },
+    });
+    const { rows } = await db.pg.query<{ id: string }>('select id from upgrade_requests where restaurant_id = $1', [mine.id]);
+    expect(rows).toHaveLength(1);
+    await change({ action: 'update_request_status', requestId: rows[0].id, status: 'contacted' });
+    await change({ action: 'set_plan', plan: 'pro' });
+    await change({ action: 'set_plan', plan: 'pro' });
+    expect((await change({ action: 'send_message', message: '  ' })).status).toBe(400);
+    await change({ action: 'send_message', message: 'Call us on Monday.' });
+    await change({ action: 'set_status', status: 'suspended' });
+
+    const seen = await state(mine.token);
+    expect(seen.notices.map((n: { title: string }) => n.title)).toEqual([
+      'Your restaurant is paused',
+      'Message from Qarvia',
+      'Your plan is now Pro Growth',
+      'We are working on your upgrade request',
+    ]);
+    expect(seen.notices[1]).toMatchObject({ text: 'Call us on Monday.', read: false });
+    expect(JSON.stringify(seen)).not.toContain('boss@example.com');
+    expect((await state(other.token)).notices).toEqual([]);
+
+    // Reading works while paused, and only for the owner's own restaurant.
+    const upTo = seen.notices[0].id;
+    expect((await act('read_notices', { upTo, restaurantId: mine.id }, other.token)).status).toBe(403);
+    expect((await act('read_notices', { upTo: 'x' }, mine.token)).status).toBe(400);
+    expect((await act('read_notices', { upTo }, mine.token)).status).toBe(200);
+    expect((await state(mine.token)).notices.every((n: { read: boolean }) => n.read)).toBe(true);
+
+    await change({ action: 'set_status', status: 'active' });
+    const staff = await act('add_staff', { name: 'Ravi', role: 'kitchen' }, mine.token);
+    expect((await state(staff.body.staffToken)).notices).toEqual([]);
+    expect((await act('read_notices', { upTo }, staff.body.staffToken)).status).toBe(403);
+    expect((await change({ action: 'send_message', message: 'x', restaurantId: 'nope' })).status).toBe(404);
+    expect((await call(adminHandler, { token: mine.token, body: { action: 'send_message', restaurantId: other.id, message: 'x' } })).status).toBe(401);
+  });
+});

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { listNotices } from './_lib/notices.js';
 import { hashPassword, unusablePasswordHash, verifyToken } from './_lib/crypto.js';
 import { getSupabaseAdmin } from './_lib/db.js';
 import { readTip, requireGuestTable } from './_lib/guest.js';
@@ -123,7 +124,7 @@ async function readState(sb: SupabaseClient, session: Session | null) {
   }
   // Asked together to save a trip to the database. When the session turns out to
   // be old, loadMember throws and nothing that was read is sent.
-  const [{ row, role }, orders, calls, payments, team] = await Promise.all([
+  const [{ row, role }, orders, calls, payments, team, notices] = await Promise.all([
     loadMember(sb, session),
     ordersQuery.order('created_at', { ascending: false }).limit(HISTORY_LIMIT),
     callsQuery.order('created_at', { ascending: false }).limit(HISTORY_LIMIT),
@@ -136,7 +137,9 @@ async function readState(sb: SupabaseClient, session: Session | null) {
           .limit(HISTORY_LIMIT)
       : Promise.resolve({ data: [], error: null }),
     owner ? listStaff(sb, restaurantId) : Promise.resolve({ ready: true, staff: [] }),
+    owner ? listNotices(sb, restaurantId) : Promise.resolve([]),
   ]);
+  const seen = noticesSeen(row);
   fail(orders.error || calls.error || payments.error);
   return {
     ok: true,
@@ -148,7 +151,24 @@ async function readState(sb: SupabaseClient, session: Session | null) {
     payments: ((payments.data ?? []) as PaymentRow[]).map(mapPayment),
     staff: team.staff,
     staffReady: team.ready,
+    notices: notices.map((notice) => ({ ...notice, read: notice.id <= seen })),
   };
+}
+
+const noticesSeen = (row: RestaurantRow) => numeric(row.settings?.noticesSeen);
+
+/** Remembers the newest notice the owner has opened. */
+async function readNotices(sb: SupabaseClient, row: RestaurantRow, payload: Json) {
+  const upTo = Number(payload.upTo);
+  if (!Number.isSafeInteger(upTo) || upTo < 1) throw new ApiError(400, 'There is nothing to mark as read.');
+  if (upTo > noticesSeen(row)) {
+    const { error } = await sb
+      .from('restaurants')
+      .update({ settings: { ...(row.settings ?? {}), noticesSeen: upTo } })
+      .eq('id', row.id);
+    fail(error);
+  }
+  return { ok: true };
 }
 
 /* ---------------------------------------------------------------- */
@@ -743,6 +763,8 @@ async function runTeamAction(sb: SupabaseClient, session: Session | null, action
   if (payload.restaurantId !== undefined && payload.restaurantId !== row.id) {
     throw new ApiError(403, 'You cannot manage this restaurant.');
   }
+  // Allowed while paused: that is when the news matters most.
+  if (action === 'read_notices' && role === 'owner') return readNotices(sb, row, payload);
   if (row.status !== 'active') {
     throw new ApiError(403, 'This restaurant is paused. Contact Qarvia support.', 'suspended');
   }

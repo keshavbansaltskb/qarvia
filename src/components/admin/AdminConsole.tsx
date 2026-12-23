@@ -10,6 +10,7 @@ import { BrandLogo } from '../BrandLogo';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { GoogleMark } from '../GoogleMark';
 import { Skeleton } from '../Skeleton';
+import { MessageDialog } from './MessageDialog';
 
 const TOKEN_KEY = 'qarvia_admin_v1';
 
@@ -62,6 +63,7 @@ interface AdminOrder {
 }
 interface UpgradeRequest {
   id: string;
+  restaurantId?: string;
   restaurantName: string;
   name: string;
   email: string;
@@ -165,6 +167,7 @@ function Console({
   const [pending, setPending] = useState<Pending | null>(null);
   /** Ids being saved: their buttons wait, the rest of the page does not. */
   const [saving, setSaving] = useState<string[]>([]);
+  const [writing, setWriting] = useState<{ id: string; name: string } | null>(null);
   const [leaving, setLeaving] = useState(false);
   const latest = useRef(0);
   const key = `${section}:${search}`;
@@ -295,7 +298,7 @@ function Console({
         {data?.totals && <Overview totals={data.totals} onSection={onSection} />}
         {data?.restaurants && (
           <List items={data.restaurants} empty="No restaurants found.">
-            {(r) => <RestaurantRow key={r.id} r={r} busy={saving.includes(r.id)} onAsk={setPending} />}
+            {(r) => <RestaurantRow key={r.id} r={r} busy={saving.includes(r.id)} onAsk={setPending} onWrite={() => setWriting(r)} />}
           </List>
         )}
         {data?.users && (
@@ -363,6 +366,15 @@ function Console({
                         {request.phone}
                       </a>
                     )}
+                    {request.restaurantId && (
+                      <button
+                        type="button"
+                        className="min-h-10 font-semibold text-rust underline underline-offset-4"
+                        onClick={() => setWriting({ id: request.restaurantId!, name: request.restaurantName || request.name })}
+                      >
+                        Reply in Qarvia
+                      </button>
+                    )}
                   </div>
                 </div>
                 <div className="flex gap-2" role="group" aria-label={`Status for ${request.name}`}>
@@ -413,6 +425,22 @@ function Console({
         )}
       </main>
 
+      {writing && (
+        <MessageDialog
+          to={writing.name}
+          onClose={() => setWriting(null)}
+          onSend={async (message) => {
+            try {
+              await api('/api/admin', { token, body: { action: 'send_message', restaurantId: writing.id, message } });
+              toast.success(`Sent to ${writing.name}.`);
+              return true;
+            } catch (err) {
+              toast.error(errorText(err));
+              return false;
+            }
+          }}
+        />
+      )}
       <ConfirmDialog
         open={leaving}
         title="Sign out of the admin?"
@@ -490,7 +518,17 @@ function Overview({
   );
 }
 
-function RestaurantRow({ r, busy, onAsk }: { r: AdminRestaurant; busy: boolean; onAsk: (pending: Pending) => void }) {
+function RestaurantRow({
+  r,
+  busy,
+  onAsk,
+  onWrite,
+}: {
+  r: AdminRestaurant;
+  busy: boolean;
+  onAsk: (pending: Pending) => void;
+  onWrite: () => void;
+}) {
   const suspended = r.status === 'suspended';
   const askPlan = (plan: PlanTier) => {
     const down = plan === 'starter';
@@ -586,10 +624,13 @@ function RestaurantRow({ r, busy, onAsk }: { r: AdminRestaurant; busy: boolean; 
             </button>
           ))}
         </div>
+        <button type="button" className="m-chip ml-auto" onClick={onWrite}>
+          Send message
+        </button>
         <button
           type="button"
           disabled={busy}
-          className="ml-auto min-h-11 px-2 font-bold text-red-800 underline underline-offset-4"
+          className="min-h-11 px-2 font-bold text-red-800 underline underline-offset-4"
           onClick={() =>
             onAsk({
               title: suspended ? `Open ${r.name} again?` : `Suspend ${r.name}?`,

@@ -103,6 +103,10 @@
     animation: fade-in 0.18s ease-out;
   }
 
+  .notice-pop {
+    animation: notice-pop 0.4s cubic-bezier(0.2, 1.6, 0.4, 1);
+  }
+
   .panel-in {
     animation: panel-in 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
   }
@@ -146,5 +150,11 @@
   }
   body {
     background: #ffffff !important;
+  }
+}
+
+@keyframes notice-pop {
+  from {
+    transform: scale(0);
   }
 }

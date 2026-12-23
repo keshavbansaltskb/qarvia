@@ -283,7 +283,17 @@ async function runAction(sb: SupabaseClient, adminEmail: string, body: Json) {
     const id = text(body.requestId);
     const status = text(body.status);
     if (!REQUEST_STATUSES.includes(status)) throw new ApiError(400, 'Choose a valid status.');
-    return logged(sb, adminEmail, 'update_request_status', id, { status }, async () => {
+    const { data: found, error: findError } = await sb
+      .from('upgrade_requests')
+      .select('restaurant_id, restaurant_name')
+      .eq('id', id)
+      .maybeSingle();
+    if (isMissingSchema(findError)) throw new ApiError(503, MIGRATION_HINT, 'needs_migration');
+    if (findError) throw findError;
+    if (!found) throw new ApiError(404, 'Request not found.');
+    // Logged under the restaurant, so its owner is told.
+    const target = text(found.restaurant_id) || id;
+    return logged(sb, adminEmail, 'update_request_status', target, { restaurant: found.restaurant_name, status }, async () => {
       const { data, error } = await sb
         .from('upgrade_requests')
         .update({ status })
@@ -302,6 +312,13 @@ async function runAction(sb: SupabaseClient, adminEmail: string, body: Json) {
   if (error) throw error;
   const row = data as RestaurantRow | null;
   if (!row) throw new ApiError(404, 'Restaurant not found.');
+
+  if (body.action === 'send_message') {
+    const message = cleanText(body.message, 500);
+    if (!message) throw new ApiError(400, 'Write a message first.');
+    // The log line is the message: the owner reads it from there.
+    return logged(sb, adminEmail, 'send_message', row.id, { restaurant: row.name, message }, async () => {});
+  }
 
   let update: Json;
   let details: Json;

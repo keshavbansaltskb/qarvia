@@ -46,5 +46,5 @@ function show(tone: ToastTone, message: string, action?: ToastAction) {
 export const toast = {
   success: (message: string, action?: ToastAction) => show('success', message, action),
   error: (message: string) => show('error', message),
-  info: (message: string) => show('info', message),
+  info: (message: string, action?: ToastAction) => show('info', message, action),
 };

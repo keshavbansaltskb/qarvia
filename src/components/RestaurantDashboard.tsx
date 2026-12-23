@@ -36,6 +36,7 @@ import { SalesPage } from './dashboard/SalesPage';
 import { SettingsPage } from './dashboard/SettingsPage';
 import { StaffPage } from './dashboard/StaffPage';
 import { TablesPage } from './dashboard/TablesPage';
+import { NoticeBell } from './dashboard/NoticeBell';
 import { ServiceBoard } from './ServiceBoard';
 
 interface RestaurantDashboardProps {
@@ -76,7 +77,16 @@ export function RestaurantDashboard({
   const { restaurant, orders, waiterCalls, payments } = workspace;
   const [navOpen, setNavOpen] = useState(false);
   const [leaving, setLeaving] = useState(false);
-  const { sound, toggleSound } = useArrivals(orders, waiterCalls);
+  const { sound, toggleSound } = useArrivals(orders, waiterCalls, workspace.notices);
+  const bell = (dark: boolean) => (
+    <NoticeBell
+      dark={dark}
+      notices={workspace.notices}
+      sound={sound}
+      onToggleSound={toggleSound}
+      onRead={() => void actions.readNotices()}
+    />
+  );
 
   useEffect(() => {
     if (!navOpen) return;
@@ -174,6 +184,7 @@ export function RestaurantDashboard({
           )}
         </button>
         <span className="min-w-0 flex-1 truncate font-bold">{restaurant.name}</span>
+        {bell(true)}
         <BrandLogo className="h-9 w-9" />
       </div>
       {navOpen && (
@@ -240,6 +251,7 @@ export function RestaurantDashboard({
               <button type="button" className="m-ghost" onClick={() => onOpenTable(restaurant.tables[0])}>
                 <ExternalLink className="h-4 w-4" aria-hidden="true" /> See menu
               </button>
+              <div className="hidden md:block">{bell(false)}</div>
             </div>
           </header>
 

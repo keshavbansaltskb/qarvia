@@ -17,9 +17,9 @@ export interface PlanLimits {
 /** The numbers on paid plans are abuse ceilings, not product limits. */
 export const PLAN_LIMITS: Record<PlanId, PlanLimits> = {
   starter: {
-    tables: 5,
+    tables: 10,
     menuItems: 60,
-    staff: 2,
+    staff: 5,
     razorpay: false,
     customDomain: false,
     premiumDesigns: false,

@@ -341,13 +341,14 @@ describe('plans', () => {
   });
 
   it('enforces tables, dishes and staff on the server', async () => {
-    expect((await act('update_restaurant', { patch: { tables: tables(5) } }, r.token)).status).toBe(200);
-    expect((await act('update_restaurant', { patch: { tables: tables(6) } }, r.token)).body.code).toBe('plan_limit');
+    expect((await act('update_restaurant', { patch: { tables: tables(10) } }, r.token)).status).toBe(200);
+    expect((await act('update_restaurant', { patch: { tables: tables(11) } }, r.token)).body.code).toBe('plan_limit');
     expect((await act('update_restaurant', { patch: { menu: dishes(60) } }, r.token)).status).toBe(200);
     expect((await act('update_restaurant', { patch: { menu: dishes(61) } }, r.token)).body.code).toBe('plan_limit');
-    expect((await act('add_staff', { name: 'One', role: 'kitchen' }, r.token)).status).toBe(200);
-    expect((await act('add_staff', { name: 'Two', role: 'waiter' }, r.token)).status).toBe(200);
-    expect((await act('add_staff', { name: 'Three', role: 'waiter' }, r.token)).body.code).toBe('plan_limit');
+    for (const name of ['One', 'Two', 'Three', 'Four', 'Five']) {
+      expect((await act('add_staff', { name, role: 'kitchen' }, r.token)).status).toBe(200);
+    }
+    expect((await act('add_staff', { name: 'Six', role: 'waiter' }, r.token)).body.code).toBe('plan_limit');
   });
 
   it('keeps paid features locked', async () => {
@@ -364,13 +365,13 @@ describe('plans', () => {
   it('never takes away what a restaurant already has', async () => {
     const admin = await adminToken();
     await call(adminHandler, { token: admin, body: { action: 'set_plan', restaurantId: r.id, plan: 'pro' } });
-    expect((await act('update_restaurant', { patch: { tables: tables(8), menuDesign: 'botanica' } }, r.token)).status).toBe(200);
+    expect((await act('update_restaurant', { patch: { tables: tables(13), menuDesign: 'botanica' } }, r.token)).status).toBe(200);
     await call(adminHandler, { token: admin, body: { action: 'set_plan', restaurantId: r.id, plan: 'starter' } });
     const seen = (await call(stateHandler, { token: r.token })).body.restaurants[0];
-    expect(seen.tables).toHaveLength(8);
+    expect(seen.tables).toHaveLength(13);
     expect(seen.menuDesign).toBe('classic');
-    expect((await act('update_restaurant', { patch: { tables: tables(7) } }, r.token)).status).toBe(200);
-    expect((await act('update_restaurant', { patch: { tables: tables(8) } }, r.token)).status).toBe(403);
+    expect((await act('update_restaurant', { patch: { tables: tables(12) } }, r.token)).status).toBe(200);
+    expect((await act('update_restaurant', { patch: { tables: tables(13) } }, r.token)).status).toBe(403);
   });
 
   it('refuses to start a checkout while billing is off', async () => {

@@ -72,6 +72,8 @@ const LOCAL_KEY = 'qarvia_saas_v3';
 const TOKEN_KEY = 'qarvia_owner_v4';
 const OLD_SESSION_KEY = 'qarvia_session_v3';
 const POLL_MS = 5000;
+/** Tables a new restaurant starts with. The owner adds the rest. */
+const STARTER_TABLES = 5;
 
 const EMPTY_LOCAL: LocalState = { restaurants: [], orders: [], waiterCalls: [], payments: [] };
 
@@ -705,7 +707,7 @@ export function useRestaurantStore() {
       const tables = (
         old?.tables.length
           ? old.tables
-          : Array.from({ length: FREE.tables }, (_, i) => ({
+          : Array.from({ length: STARTER_TABLES }, (_, i) => ({
               id: `t${i + 1}`,
               label: `Table ${i + 1}`,
               seats: i % 2 === 0 ? 2 : 4,

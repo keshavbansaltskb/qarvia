@@ -56,6 +56,10 @@ Set `RESEND_API_KEY` and `MAIL_FROM` after verifying your domain at Resend, or
 `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER` and `SMTP_PASS`. Owners who sign up with an
 email, or forget their password, need this. Google sign-in works without it.
 
+`MAIL_FROM` looks like `Qarvia <noreply@your-domain.in>` (`EMAIL_FROM` works too).
+Without it Resend refuses every address except your own, so no code is sent.
+When a code fails, the Vercel log shows Resend's reason in a line with `[mail]`.
+
 ## 6. Plan payments
 
 Leave `BILLING_ENABLED` empty. The server then refuses to start any plan

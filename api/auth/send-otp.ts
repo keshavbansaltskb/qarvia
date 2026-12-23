@@ -41,18 +41,27 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       throw new ApiError(503, 'Accounts are not available yet. Please try again later.', 'not_configured');
     }
     const wait = 'Too many codes were requested. Please wait a few minutes and try again.';
-    await rateLimit(sb, 'otp-ip', clientIp(req), 15, 3600, wait);
-    await rateLimit(sb, 'otp-email', email, 4, 600, wait);
+    // The reply says whether an account exists, so one visitor may ask only a few times.
+    await Promise.all([
+      rateLimit(sb, 'otp-ip', clientIp(req), 15, 3600, wait),
+      rateLimit(sb, 'otp-email', email, 4, 600, wait),
+    ]);
 
     const { data, error } = await sb
       .from('restaurants')
-      .select('id, owner_password_hash')
+      .select('*')
       .eq('owner_email', email)
       .limit(1);
     if (error) throw error;
     const account = data?.[0];
     if (account && !reset) {
-      throw new ApiError(409, 'An account with this email already exists. Please log in instead.');
+      throw new ApiError(409, 'An account with this email already exists. Please log in instead.', 'account_exists');
+    }
+    if (reset && !account) {
+      throw new ApiError(404, 'There is no Qarvia account with this email. Check the spelling, or create a free account.', 'no_account');
+    }
+    if (reset && account?.auth_provider === 'google') {
+      throw new ApiError(409, 'This account uses Google, so it has no password. Please continue with Google.', 'google_account');
     }
 
     const otp = String(crypto.randomInt(100_000, 1_000_000));
@@ -68,9 +77,6 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       },
       600
     );
-
-    // Same answer whether or not the account exists.
-    if (reset && !account) return res.status(200).json({ ok: true, otpToken });
 
     const name = escapeHtml(cleanText(body.restaurantName, 80));
     const sent = await sendMail(

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiRequest, ApiResponse } from '../api/_lib/http.js';
 import { databaseUrl } from '../api/_lib/db.js';
 import adminHandler from '../api/admin.js';
@@ -28,6 +28,8 @@ type Reply = { status: number; body: any; headers: Record<string, unknown> };
 
 let db: LocalDb;
 let ip = 1;
+let resendReply: () => Response = () => Response.json({ id: 'mail-1' });
+const mails: { from: string; to: string[]; html: string }[] = [];
 let googleClaims: Record<string, unknown> = {};
 let razorpayPayment: Record<string, unknown> = {};
 const razorpayAuth: string[] = [];
@@ -129,6 +131,10 @@ beforeAll(async () => {
   db = await createLocalDb();
   installLocalNetwork(db, (url, init) => {
     if (url.href === GOOGLE_TOKEN_URL) return Response.json({ id_token: googleIdToken(googleClaims) });
+    if (url.host === 'api.resend.com') {
+      mails.push(JSON.parse(String(init?.body)));
+      return resendReply();
+    }
     if (url.host === 'api.razorpay.com') {
       razorpayAuth.push(String(new Headers(init?.headers).get('authorization')));
       if (url.pathname === '/v1/orders') return Response.json({ id: 'order_test1' });
@@ -467,8 +473,7 @@ describe('sign-in', () => {
   it('resets a password once and signs out old sessions', async () => {
     const r = await signUp('reset@example.com', 'Reset Place');
     const unknown = await call(sendOtpHandler, { body: { email: 'nobody@example.com', mode: 'reset' } });
-    expect(unknown.status).toBe(200);
-    expect(unknown.body.devOtp).toBeUndefined();
+    expect([unknown.status, unknown.body.code, unknown.body.otpToken]).toEqual([404, 'no_account', undefined]);
     const sent = await call(sendOtpHandler, { body: { email: 'reset@example.com', mode: 'reset' } });
     const body = { otp: sent.body.devOtp, otpToken: sent.body.otpToken, newPassword: 'another-password' };
     expect((await call(verifyOtpHandler, { body: { ...body, newPassword: 'short' } })).status).toBe(400);
@@ -476,6 +481,32 @@ describe('sign-in', () => {
     expect((await call(stateHandler, { token: done.body.ownerToken })).status).toBe(200);
     expect((await call(stateHandler, { token: r.token })).status).toBe(401);
     expect((await call(verifyOtpHandler, { body })).status).toBe(400);
+  });
+
+  it('says a code was sent only when the email service accepted it', async () => {
+    await signUp('mail@example.com', 'Mail Place');
+    const ask = () => call(sendOtpHandler, { body: { email: 'mail@example.com', mode: 'reset' } });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    process.env.RESEND_API_KEY = 'test-key';
+    try {
+      expect((await ask()).body.code).toBe('mail_unavailable');
+      expect(mails).toHaveLength(0);
+      process.env.EMAIL_FROM = 'noreply@example.com';
+      resendReply = () => Response.json({ name: 'validation_error', message: 'Not allowed: mail@example.com' }, { status: 403 });
+      const refused = await ask();
+      expect([refused.status, refused.body.otpToken]).toEqual([503, undefined]);
+      const code = /\d{6}/.exec(mails[0].html)![0];
+      expect(JSON.stringify(log.mock.calls)).not.toContain('mail@example.com');
+      expect(JSON.stringify(log.mock.calls)).not.toContain(code);
+      resendReply = () => Response.json({ id: 'mail-1' });
+      const sent = await ask();
+      expect([sent.status, Boolean(sent.body.otpToken), sent.body.devOtp]).toEqual([200, true, undefined]);
+      expect(mails.at(-1)).toMatchObject({ from: 'Qarvia <noreply@example.com>', to: ['mail@example.com'] });
+    } finally {
+      log.mockRestore();
+      delete process.env.RESEND_API_KEY;
+      delete process.env.EMAIL_FROM;
+    }
   });
 
   it('will not create a restaurant without a proven email', async () => {
@@ -524,6 +555,8 @@ describe('Google sign-in', () => {
     const second = (await google('owner', { email: 'asha@example.com' })) as Reply;
     expect((await call(stateHandler, { token: second.body.ownerToken })).body.restaurants[0].name).toBe('Asha Cafe');
     expect((await call(loginHandler, { body: { email: 'asha@example.com', password: 'managed' } })).status).toBe(401);
+    const reset = await call(sendOtpHandler, { body: { email: 'asha@example.com', mode: 'reset' } });
+    expect([reset.status, reset.body.code]).toEqual([409, 'google_account']);
   });
 
   it('rejects forged or unverified identities', async () => {

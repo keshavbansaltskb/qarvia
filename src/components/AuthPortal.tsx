@@ -4,7 +4,7 @@ import type { BusinessType, Restaurant } from '../types';
 import type { SignupInput } from '../store/useRestaurantStore';
 import { BUSINESS_TYPES } from '../data/menuTemplates';
 import { FREE } from '../data/plans';
-import { api, errorText } from '../utils/api';
+import { api, ApiFailure, errorText } from '../utils/api';
 import { toast } from '../utils/toast';
 import { GoogleMark } from './GoogleMark';
 
@@ -54,16 +54,19 @@ export function AuthPortal({
   const [verified, setVerified] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [errorCode, setErrorCode] = useState('');
   const googleHandled = useRef(false);
 
   const run = async (work: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
     setError('');
+    setErrorCode('');
     try {
       await work();
     } catch (err) {
       setError(errorText(err));
+      setErrorCode(err instanceof ApiFailure ? err.code : '');
     } finally {
       setBusy(false);
     }
@@ -119,6 +122,7 @@ export function AuthPortal({
   const go = (next: Step) => {
     setStep(next);
     setError('');
+    setErrorCode('');
     setForm((prev) => ({ ...prev, code: '' }));
   };
 
@@ -128,6 +132,7 @@ export function AuthPortal({
     });
     setOtpToken(data.otpToken);
     setDevCode(data.devOtp ?? '');
+    if (step === 'code' || step === 'reset') toast.success('We sent a new code. The old one still works for 10 minutes.');
     go(reset ? 'reset' : 'code');
   };
 
@@ -189,10 +194,10 @@ export function AuthPortal({
       mode === 'signup'
         ? `Free for ${FREE.tables} tables and ${FREE.menuItems} dishes. No card needed.`
         : 'Log in to your menu, tables and orders.',
-    code: `We sent a 6-digit code to ${form.email}.`,
+    code: `We sent a 6-digit code to ${form.email}. Look in spam too.`,
     google: `Signed in as ${form.email}. Tell us about the restaurant.`,
     forgot: 'We will email you a code to set a new one.',
-    reset: `If ${form.email} has an account, a 6-digit code is on its way.`,
+    reset: `We sent a 6-digit code to ${form.email}. Look in spam too.`,
   }[step];
   const action = {
     form: mode === 'signup' ? 'Email me a code' : 'Log in',
@@ -254,7 +259,20 @@ export function AuthPortal({
           </p>
         )}
 
-        {step === 'form' && platform?.googleEnabled && (
+        {errorCode === 'no_account' && (
+          <button
+            type="button"
+            className="m-ghost w-full"
+            onClick={() => {
+              go('form');
+              onModeChange('signup');
+            }}
+          >
+            Create a free account
+          </button>
+        )}
+
+        {(step === 'form' || errorCode === 'google_account') && platform?.googleEnabled && (
           <>
             <button
               type="button"

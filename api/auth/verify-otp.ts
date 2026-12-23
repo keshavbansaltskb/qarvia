@@ -58,11 +58,15 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       throw new ApiError(400, 'This code has expired. Ask for a new one.');
     }
     const next = { ...row, owner_password_hash: hashPassword(password) };
-    const { error: saveError } = await sb
+    // Matching the old password too means that one code can change it only once.
+    const { data: saved, error: saveError } = await sb
       .from('restaurants')
       .update({ owner_password_hash: next.owner_password_hash })
-      .eq('id', row.id);
+      .eq('id', row.id)
+      .eq('owner_password_hash', row.owner_password_hash)
+      .select('id');
     if (saveError) throw saveError;
+    if (!saved?.length) throw new ApiError(400, 'This code has expired. Ask for a new one.');
     return res.status(200).json({ ok: true, ownerToken: createOwnerToken(next) });
   } catch (err) {
     return sendError(res, err);
